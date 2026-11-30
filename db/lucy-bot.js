@@ -288,7 +288,7 @@ function nextDrawText() {
 }
 
 async function handleLink(platform, userId, code, reply) {
-  if (!code) { await reply("Send it like this: /link CODE — get your code from your Lucypeptide account page."); return; }
+  if (!code) { await reply("Tap Connect Telegram on your Lucypeptide account page, or send /link CODE here in this private chat."); return; }
   const { status, data } = await siteCall("/api/bot/link/verify", {
     code, platform, platform_user_id: String(userId),
   });
@@ -296,9 +296,9 @@ async function handleLink(platform, userId, code, reply) {
     await linkSave(String(data.customer_id), platform, String(userId));
     await reply("✅ Linked. You'll get your order updates here on Telegram.");
   } else if (status === 409) {
-    await reply("That account is already linked to a different Lucypeptide account.");
+    await reply("That Telegram is already tied to a different account. Please contact support through the website.");
   } else if (status === 400) {
-    await reply("That code is wrong, expired, or already used. Get a fresh code from your account page and try again.");
+    await reply("That link has expired or was already used. Tap Connect Telegram on your account page again for a fresh one.");
   } else {
     await reply("Linking hit a problem. Try again in a bit.");
   }
@@ -316,13 +316,22 @@ async function handleTgMessage(message) {
   const reply = (t) => tgSend(message.chat.id, t, message.message_thread_id ? { message_thread_id: message.message_thread_id } : {});
 
   if (command === "/start") {
-    await reply("🎰 GLP Lottery\n\nDaily drawings Mon-Fri 11 PM Beijing time. Every member is in automatically.\n\nLink your Lucypeptide account with /link CODE to get order updates here.");
+    if (message.chat.type === "private" && parts[1]) { await handleLink("telegram", message.from.id, parts[1], reply); return; }
+    await reply("🎰 GLP Lottery\n\nDaily drawings Mon-Fri 11 PM Beijing time. Every member is in automatically.\n\nLink your Lucypeptide account with the Connect Telegram button on your account page to get order updates here.");
     if (message.chat.type === "private" && !env("LUCY_LILY_TG_USER_ID") && message.from) {
       await tgStaff(`Start pressed by ${displayName(message.from)} (ID ${message.from.id}).\nIf this is Lily, set LUCY_LILY_TG_USER_ID=${message.from.id} on apex-dashboard.`);
     }
     return;
   }
-  if (command === "/link") { await handleLink("telegram", message.from.id, parts[1], reply); return; }
+  if (command === "/link") {
+    if (message.chat.type !== "private") {
+      if (parts[1]) await tg("deleteMessage", { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {});
+      await reply("Linking happens in a private chat with the bot — tap the bot's name → Start, or use the Connect Telegram button on your account page.");
+      return;
+    }
+    await handleLink("telegram", message.from.id, parts[1], reply);
+    return;
+  }
   if (command === "/lottery") { await reply(nextDrawText()); return; }
   if (command === "/help" || command === "/commands") {
     await reply("Commands:\n/start — start the bot\n/link CODE — link your Lucypeptide account\n/lottery — next drawing and prize\n/help — this list");
