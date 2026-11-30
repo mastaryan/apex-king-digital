@@ -365,7 +365,10 @@ async function applyReferralMonths() {
       "FROM mrtv_customers WHERE end_date IS NOT NULL AND lines IS NOT NULL");
     const refCount = {};
     const rc = await getPool().query(
-      "SELECT referred_by_customer_id, COUNT(*) AS n FROM mrtv_customers WHERE referred_by_customer_id IS NOT NULL GROUP BY referred_by_customer_id");
+      // A referral only counts once the friend is actually provisioned
+      // (Ryan 2026-11-30: close the fake-order hole — an unpaid order
+      // carrying a code must never bank a free month).
+      "SELECT referred_by_customer_id, COUNT(*) AS n FROM mrtv_customers WHERE referred_by_customer_id IS NOT NULL AND lines IS NOT NULL AND jsonb_typeof(lines) = 'array' AND EXISTS (SELECT 1 FROM jsonb_array_elements(lines) AS l WHERE COALESCE((l->>'demo')::boolean, false) = false) GROUP BY referred_by_customer_id");
     for (const r of rc.rows) refCount[r.referred_by_customer_id] = parseInt(r.n, 10);
     if (!panelKey()) { out.errors.push("TVPLUS_API_KEY is not set in the Render env"); return out; }
     const ml = mailer();
