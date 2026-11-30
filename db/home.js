@@ -594,7 +594,10 @@ function mountHome(app, authRequired) {
         if (rr.length) referrerName = rr[0].name;
       }
       const { rows: refRows } = await getPool().query(
-        "SELECT id, name, order_code, start_date FROM mrtv_customers WHERE referred_by_customer_id = $1 ORDER BY start_date ASC", [id]);
+        "SELECT id, name, order_code, start_date, lines FROM mrtv_customers WHERE referred_by_customer_id = $1 ORDER BY start_date ASC", [id]);
+      // Banked months count provisioned referrals only (Ryan 2026-11-30);
+      // the referrals list below still names everyone who used the code.
+      const refProvisioned = refRows.filter((x) => Array.isArray(x.lines) && x.lines.some((l) => l && !l.demo)).length;
       const customer = {
         id: r.id, name: r.name, email: r.email, cell: r.cell, plan: r.plan,
         startDate: r.start_date ? r.start_date.toISOString().slice(0, 10) : null,
@@ -612,9 +615,9 @@ function mountHome(app, authRequired) {
         referredBy: r.referred_by || null,
         referredByCustomerId: r.referred_by_customer_id || null,
         referrerName: referrerName,
-        referralCount: refRows.length,
+        referralCount: refProvisioned,
         referralMonthsApplied: r.referral_months_applied || 0,
-        referralMonthsBanked: Math.max(0, refRows.length - (r.referral_months_applied || 0)),
+        referralMonthsBanked: Math.max(0, refProvisioned - (r.referral_months_applied || 0)),
         referrals: refRows.map((x) => ({ id: x.id, name: x.name, orderCode: x.order_code || null, startDate: x.start_date ? x.start_date.toISOString().slice(0, 10) : null })),
       };
       const ord = await getPool().query(
@@ -652,9 +655,13 @@ function mountHome(app, authRequired) {
       const { rows } = await getPool().query(
         "SELECT id, name, email, cell, plan, start_date, end_date, notes, renewal_amount_cents, tv_count, package, adult_ok, lines, provisioned_at, needs_manual, created_at, order_code, archived_at, archive_reason, source, payment_method, referred_by, referred_by_customer_id, referral_months_applied FROM mrtv_customers ORDER BY end_date ASC");
       // Referral counts (Ryan 2026-11-06): how many customers each person referred.
+      // Only provisioned referrals count (Ryan 2026-11-30: an unpaid order
+      // carrying a code must not bank a free month — same rule as the
+      // auto-apply in mrtv-provision.js).
+      const mrtvHasLiveLine = (r) => Array.isArray(r.lines) && r.lines.some((l) => l && !l.demo);
       const refCount = {};
       for (const r of rows) {
-        if (r.referred_by_customer_id) refCount[r.referred_by_customer_id] = (refCount[r.referred_by_customer_id] || 0) + 1;
+        if (r.referred_by_customer_id && mrtvHasLiveLine(r)) refCount[r.referred_by_customer_id] = (refCount[r.referred_by_customer_id] || 0) + 1;
       }
       res.json({
         customers: rows.map((r) => ({
