@@ -216,7 +216,15 @@ async function handleTgMessage(message) {
   const command = parts[0].toLowerCase().split("@")[0];
   const reply = (t) => tgSend(message.chat.id, t, message.message_thread_id ? { message_thread_id: message.message_thread_id } : {});
 
+  const isPrivate = message.chat.type === "private";
+  const hasStartPayload = command === "/start" && Boolean(parts[1]);
+  if (!isPrivate && (command === "/link" || hasStartPayload)) {
+    await tg("deleteMessage", { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {});
+    await reply("Link your account in a private chat with me — tap my name and press Start.");
+    return;
+  }
   if (command === "/start") {
+    if (parts[1]) { await handleLink(message.from.id, parts[1], reply); return; }
     await reply("📦 QWB Orders\n\nLink your QWB account with /link CODE to get your order updates here.");
     return;
   }
