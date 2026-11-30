@@ -173,6 +173,12 @@ function displayName(u) {
   return u.first_name || u.displayName || u.tag || "member";
 }
 
+// Pinging mention built from the user ID — works even with no @username.
+function tgMention(u) {
+  const name = displayName(u).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return u?.id ? `<a href="tg://user?id=${u.id}">${name}</a>` : name;
+}
+
 async function siteCall(path, body) {
   const res = await fetch(`${SITE_BASE}${path}`, {
     method: "POST",
@@ -353,7 +359,8 @@ async function tgShow(winner, prize) {
   await new Promise((r) => setTimeout(r, 2500));
   await tg("editMessageText", {
     chat_id: groupId(), message_id: msg.message_id,
-    text: `🎉 Congrats ${displayName(winner)}, Lily will be reaching out to you\nPrize: ${prize}% OFF your next order`,
+    text: `🎉 Congrats ${tgMention(winner)}, Lily will be reaching out to you\nPrize: ${prize}% OFF your next order`,
+    parse_mode: "HTML",
   });
 }
 
@@ -522,5 +529,5 @@ function mountLucyBot(app) {
 
 module.exports = {
   mountLucyBot, beijingParts, prizeForWeekday, pickWinner, timingSafeEqualStr,
-  staffText, staffOptions, customerText, nextDrawText, filterTgRoster, isDiscordEligible, slotFrame, TG_ROUTE, ORDERS_ROUTE,
+  staffText, staffOptions, customerText, nextDrawText, filterTgRoster, isDiscordEligible, slotFrame, tgMention, TG_ROUTE, ORDERS_ROUTE,
 };
