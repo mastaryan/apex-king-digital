@@ -265,7 +265,30 @@ function customerText(ev) {
   return null;
 }
 
+// Payment-request nudge: private customer DM only — never staff or main group,
+// no retries; an undeliverable DM is dropped silently.
+function nudgeText(ev) {
+  const req = ev.request_number ? ` ${ev.request_number}` : "";
+  const total = ev.total != null ? ` ($${ev.total} ${ev.currency || "USD"})` : "";
+  const opener = ev.nudge === "second"
+    ? `⏰ Still waiting on payment for your request${req}${total}.`
+    : `💳 Your payment request${req}${total} is still waiting for payment.`;
+  return `${opener}\nYour order is placed as soon as you upload your payment proof.`;
+}
+
+function nudgeOptions(ev) {
+  try {
+    const url = new URL(String(ev.pay_url || ""));
+    if (!["http:", "https:"].includes(url.protocol)) return {};
+    return { reply_markup: { inline_keyboard: [[{ text: "Pay now", url: url.toString() }]] } };
+  } catch { return {}; }
+}
+
 async function processOrderEvent(ev) {
+  if (ev.event === "payment_request.nudge") {
+    if (ev.telegram_id) await tgSend(ev.telegram_id, nudgeText(ev), nudgeOptions(ev)).catch(() => {});
+    return;
+  }
   await tgStaff(staffText(ev), staffOptions(ev));
   const text = customerText(ev);
   if (!text) return;
@@ -538,5 +561,5 @@ function mountLucyBot(app) {
 
 module.exports = {
   mountLucyBot, beijingParts, prizeForWeekday, pickWinner, timingSafeEqualStr,
-  staffText, staffOptions, customerText, nextDrawText, filterTgRoster, isDiscordEligible, slotFrame, tgMention, TG_ROUTE, ORDERS_ROUTE,
+  staffText, staffOptions, customerText, nudgeText, nudgeOptions, nextDrawText, filterTgRoster, isDiscordEligible, slotFrame, tgMention, TG_ROUTE, ORDERS_ROUTE,
 };
