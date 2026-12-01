@@ -502,6 +502,9 @@ pre.report{white-space:pre-wrap;word-break:break-word;background:#0e0e11;border:
       <summary style="cursor:pointer;color:var(--dim);font-size:14px">Ledger history</summary>
       <div id="tv-history" style="margin-top:10px"></div>
     </details>
+    <div style="margin-bottom:12px">
+      <input class="tv-custom-input" id="mrtv-search" type="search" placeholder="Search customers — name or code (MR-####)" aria-label="Search customers by name or order code" autocomplete="off" style="width:100%" />
+    </div>
     <div id="mrtv-list"></div>
     <div id="mrtv-dormant" style="margin-top:14px"></div>
     <div id="mrtv-archive" style="margin-top:14px"></div>
@@ -2313,7 +2316,7 @@ function tvCustomerRow(c, dormant){
       // live demo showed no channels). The /demo API route is also guarded
       // server-side; re-enable both if demos come back.
       var headline = dl === null ? '—' : (archived ? 'archived' : (dormant ? 'dormant ' + (-dl) + ' days' : dl + ' days left'));
-      return '<div class="lane-row"><div class="m"><button class="linklike" data-tv-detail="' + c.id + '" title="Open customer details" style="font-weight:700;font-size:15px">' + esc(c.name) + '</button>' + (c.orderCode ? ' <code style="font-size:12px;color:var(--dim)">' + esc(c.orderCode) + '</code>' : '') + (c.source === 'website' ? ' <span class="chip" title="Website order — review before provisioning">🌐 website</span>' : '') + (c.referralCount ? ' <span class="chip" title="Customers this person referred">👥 ' + esc(String(c.referralCount)) + ' referral' + (c.referralCount === 1 ? '' : 's') + '</span>' : '') + (archived ? ' <span class="chip">archived · ' + esc(c.archiveReason || 'manual') + '</span>' : '') + ' · ' + esc(c.plan) + ' · ' + esc(c.email || 'no email') + (c.cell ? ' · ' + esc(c.cell) : '') + '<br><span style="color:var(--dim);font-size:13px">' + esc(c.startDate || '') + ' → ' + esc(c.endDate || '') + ' · ' + esc(amt) + ' · ' + esc(String(c.tvCount || 1)) + ' TV' + ((c.tvCount || 1) === 1 ? '' : 's') + ' · ' + esc(c.package === 'usa' ? 'USA only' : (c.package === 'all' ? 'All countries' : 'Select countries')) + (c.adultOk ? ' + adults' : '') + (archived && c.archivedAt ? ' · archived ' + esc(c.archivedAt) : '') + '</span>' + prov + btns + '</div>' +
+      return '<div class="lane-row" data-tv-search="' + esc(((c.name || '') + ' ' + (c.orderCode || '')).toLowerCase()) + '"><div class="m"><button class="linklike" data-tv-detail="' + c.id + '" title="Open customer details" style="font-weight:700;font-size:15px">' + esc(c.name) + '</button>' + (c.orderCode ? ' <code style="font-size:12px;color:var(--dim)">' + esc(c.orderCode) + '</code>' : '') + (c.source === 'website' ? ' <span class="chip" title="Website order — review before provisioning">🌐 website</span>' : '') + (c.referralCount ? ' <span class="chip" title="Customers this person referred">👥 ' + esc(String(c.referralCount)) + ' referral' + (c.referralCount === 1 ? '' : 's') + '</span>' : '') + (archived ? ' <span class="chip">archived · ' + esc(c.archiveReason || 'manual') + '</span>' : '') + ' · ' + esc(c.plan) + ' · ' + esc(c.email || 'no email') + (c.cell ? ' · ' + esc(c.cell) : '') + '<br><span style="color:var(--dim);font-size:13px">' + esc(c.startDate || '') + ' → ' + esc(c.endDate || '') + ' · ' + esc(amt) + ' · ' + esc(String(c.tvCount || 1)) + ' TV' + ((c.tvCount || 1) === 1 ? '' : 's') + ' · ' + esc(c.package === 'usa' ? 'USA only' : (c.package === 'all' ? 'All countries' : 'Select countries')) + (c.adultOk ? ' + adults' : '') + (archived && c.archivedAt ? ' · archived ' + esc(c.archivedAt) : '') + '</span>' + prov + btns + '</div>' +
         '<span class="v ' + cls + '" style="font-weight:700;font-size:17px">' + headline + '</span></div>';
 }
     var active = cs.filter(function(c){ return !c.archivedAt && (c.daysLeft === null || c.daysLeft >= -7); });
@@ -2331,6 +2334,7 @@ function tvCustomerRow(c, dormant){
     az.innerHTML = archived.length ?
       '<details><summary style="cursor:pointer;color:var(--dim);font-size:14px">Archive (' + archived.length + ') — expired / refunded, kept for win-back</summary><div style="margin-top:10px">' +
       archived.map(function(c){ return tvCustomerRow(c, false); }).join('') + '</div></details>' : '';
+    tvFilterCustomers();
   }).catch(function(){});
 }
 // Renewal amount auto-defaults to the plan's sale price (Ryan 2026-10-30):
@@ -2492,6 +2496,26 @@ function mrtvListClick(ev){
 document.getElementById('mrtv-list').addEventListener('click', mrtvListClick);
 document.getElementById('mrtv-dormant').addEventListener('click', mrtvListClick);
 document.getElementById('mrtv-archive').addEventListener('click', mrtvListClick);
+// Customer search (Ryan 2026-12-01): filter the already-rendered cards by
+// customer name or order code, case-insensitive. Clearing the box restores
+// every card; while a search is active the Dormant/Archive groups open so
+// matches inside them are visible.
+function tvFilterCustomers(){
+  var inp = document.getElementById('mrtv-search');
+  if (!inp) return;
+  var q = inp.value.trim().toLowerCase();
+  ['mrtv-list', 'mrtv-dormant', 'mrtv-archive'].forEach(function(id){
+    var box = document.getElementById(id);
+    if (!box) return;
+    Array.prototype.forEach.call(box.querySelectorAll('.lane-row'), function(row){
+      var hay = row.getAttribute('data-tv-search') || '';
+      row.style.display = (!q || hay.indexOf(q) !== -1) ? '' : 'none';
+    });
+    var det = box.querySelector('details');
+    if (det) det.open = !!q;
+  });
+}
+document.getElementById('mrtv-search').addEventListener('input', tvFilterCustomers);
 
 // M.R. TV customer detail card (Ryan 2026-11-01): click a customer name for
 // contact + plan + logins, payment history (ledger), and email history.
