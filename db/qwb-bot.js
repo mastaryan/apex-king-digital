@@ -127,15 +127,19 @@ const ORDER_EVENTS = new Set([
   "order.shipped", "order.cancelled", "order.delivery_problem",
 ]);
 const SUPPORT_EVENTS = new Set(["support.ticket_created", "support.ticket_reply"]);
+function httpUrl(value) {
+  try {
+    const url = new URL(String(value || ""));
+    return ["http:", "https:"].includes(url.protocol) ? url.toString() : "";
+  } catch { return ""; }
+}
+
 function staffOptions(ev) {
   const label = ORDER_EVENTS.has(ev?.event) ? "View order"
     : SUPPORT_EVENTS.has(ev?.event) ? "View ticket" : null;
-  if (!label || !ev?.staff_url) return {};
-  try {
-    const url = new URL(String(ev.staff_url));
-    if (!["http:", "https:"].includes(url.protocol)) return {};
-    return { reply_markup: { inline_keyboard: [[{ text: label, url: url.toString() }]] } };
-  } catch { return {}; }
+  const url = label ? httpUrl(ev?.staff_url) : "";
+  if (!url) return {};
+  return { reply_markup: { inline_keyboard: [[{ text: label, url }]] } };
 }
 
 async function tgStaff(ev, text) {
@@ -184,7 +188,32 @@ function customerText(ev) {
   return null;
 }
 
+// Payment-request nudge: private DM to the linked customer only — no staff
+// post. Stage 1 = 30 min untouched, stage 2 = 2 hours. No valid pay link,
+// no DM.
+function nudgeText(ev) {
+  const url = httpUrl(ev?.pay_url);
+  if (!url) return null;
+  if (Number(ev?.stage) === 1) return `Your QWB payment request is waiting — finish your payment here: ${url}`;
+  if (Number(ev?.stage) === 2) return `Still waiting on your payment — your request will expire if the proof isn't uploaded: ${url}`;
+  return null;
+}
+
+async function nudgeTgFor(ev) {
+  const direct = ev?.telegram_id || ev?.tg_user_id || ev?.platform_user_id;
+  if (direct) return String(direct);
+  return linkTgFor(ev?.customer_id);
+}
+
 async function processOrderEvent(ev) {
+  if (ev.event === "payment_request.nudge") {
+    if (!customerAlertsOn()) return;
+    const text = nudgeText(ev);
+    if (!text) return;
+    const tgId = await nudgeTgFor(ev);
+    if (tgId) await tgSend(tgId, text).catch((e) => console.error("qwb nudge DM:", e.message));
+    return;
+  }
   await tgStaff(ev, staffText(ev));
   if (!customerAlertsOn()) return;
   const text = customerText(ev);
@@ -299,5 +328,5 @@ function mountQWBBot(app) {
 
 module.exports = {
   mountQWBBot, timingSafeEqualStr, staffText, customerText, staffChatFor,
-  flagFor, countryFor, staffOptions, customerAlertsOn, siteBase, handleMyChatMember, TG_ROUTE, ORDERS_ROUTE,
+  flagFor, countryFor, staffOptions, nudgeText, nudgeTgFor, customerAlertsOn, siteBase, handleMyChatMember, TG_ROUTE, ORDERS_ROUTE,
 };
