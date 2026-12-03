@@ -267,13 +267,75 @@ async function handleGroupTrack(message) {
   }
 }
 
+// Link moderation: pdfhost.io = delete + ban + public notice; any other
+// non-allowlisted link = silent delete. Admins and bots are exempt;
+// qwbiotech.com links are always allowed.
+const PDFHOST_NOTICE = "🚫 Caught one: pdfhost spam deleted and the poster is banned — @QWBOrdersBot on duty. 发广告的？慢走不送 👋";
+const LINK_RE = /(?:https?:\/\/|www\.)[^\s<>()]+|\b(?:t\.me|wa\.me|discord\.gg)\/[^\s<>()]+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|gg|me|co|site|shop|store|xyz|top|info|biz|online|link|app|dev|tv|cc|ru|cn|uk|au|us|eu|one|live|pro|vip|club|fun|icu|buzz|work|life|world|today|agency|digital|media|network|systems|technology|solutions|services|group|company|business|global|international|center|support|help|zone|city|land|house|farm|market|deals|sale|sales|express|delivery|shipping|download|files|drive|cloud|host|hosting|server|website|blog|news|video|stream|watch|game|casino|bet|poker|win|free|offer|promo|discount|coupon|deal|buy|sell|wholesale|supplier|vendor|telegram|discord|whatsapp|facebook|instagram|twitter|tiktok|youtube|google|amazon|paypal|crypto|wallet|bank|finance|money|health|medical|pharma|peptide|peptides|steroid|sarms|research|labs|lab|biotech|pharmacy|drug|medicine|supplement|protein|fitness|gym|diet|travel|hotel|flight|ticket|booking|rent|car|home|estate|property|school|education|job|jobs|career|law|legal|gov|ai)(?:\/[^\s<>()]*)?/gi;
+
+function hostOf(candidate) {
+  const cleaned = String(candidate || "").replace(/[.,;:!?)\]]+$/, "");
+  try {
+    const url = new URL(/^https?:\/\//i.test(cleaned) ? cleaned : `https://${cleaned}`);
+    return url.hostname.toLowerCase();
+  } catch { return ""; }
+}
+
+function linkHosts(message) {
+  const strings = [];
+  if (message.text) strings.push(message.text);
+  if (message.caption) strings.push(message.caption);
+  for (const [text, entities] of [[message.text, message.entities], [message.caption, message.caption_entities]]) {
+    for (const e of entities || []) {
+      if (e.url) strings.push(e.url);
+      else if (e.type === "url" && text) strings.push(text.slice(e.offset, e.offset + e.length));
+    }
+  }
+  const hosts = [];
+  for (const s of strings) {
+    for (const m of String(s).matchAll(LINK_RE)) {
+      const h = hostOf(m[0]);
+      if (h) hosts.push(h);
+    }
+  }
+  return hosts;
+}
+
+function linkTier(message) {
+  const hosts = linkHosts(message);
+  if (hosts.some((h) => h === "pdfhost.io" || h.endsWith(".pdfhost.io"))) return 1;
+  if (hosts.some((h) => !(h === "qwbiotech.com" || h.endsWith(".qwbiotech.com")))) return 2;
+  return 0;
+}
+
+async function moderateGroupMessage(message) {
+  if (message.chat.type === "private" || message.sender_chat || message.from?.is_bot) return false;
+  const tier = linkTier(message);
+  if (!tier) return false;
+  if (await isChatAdmin(message.chat.id, message.from?.id)) return false;
+  await tg("deleteMessage", { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {});
+  if (tier === 1 && message.from?.id) {
+    let banned = false;
+    try {
+      await tg("banChatMember", { chat_id: message.chat.id, user_id: message.from.id });
+      banned = true;
+    } catch (e) { console.error("qwb pdfhost ban:", e.message); }
+    if (banned) {
+      await tgSend(message.chat.id, PDFHOST_NOTICE,
+        message.message_thread_id ? { message_thread_id: message.message_thread_id } : {}).catch(() => {});
+    }
+  }
+  return true;
+}
+
 async function handleTgMessage(message) {
-  if (!message?.chat?.id || !message.text) return;
-  const parts = message.text.trim().split(/\s+/);
-  const command = parts[0].toLowerCase().split("@")[0];
+  if (!message?.chat?.id || (!message.text && !message.caption)) return;
+  const parts = (message.text || "").trim().split(/\s+/).filter(Boolean);
+  const command = (parts[0] || "").toLowerCase().split("@")[0];
   const reply = (t) => tgSend(message.chat.id, t, message.message_thread_id ? { message_thread_id: message.message_thread_id } : {});
 
   const isPrivate = message.chat.type === "private";
+  if (!isPrivate && (await moderateGroupMessage(message))) return;
   const hasStartPayload = command === "/start" && Boolean(parts[1]);
   if (!isPrivate && (command === "/link" || hasStartPayload)) {
     await tg("deleteMessage", { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {});
@@ -362,5 +424,5 @@ function mountQWBBot(app) {
 module.exports = {
   mountQWBBot, timingSafeEqualStr, staffText, customerText, staffChatFor,
   flagFor, countryFor, staffOptions, nudgeText, nudgeTgFor, handleTgMessage, TG_COMMANDS,
-  TRACK_DM_TEXT, TRACK_GROUP_POINTER, customerAlertsOn, siteBase, handleMyChatMember, TG_ROUTE, ORDERS_ROUTE,
+  TRACK_DM_TEXT, TRACK_GROUP_POINTER, linkTier, PDFHOST_NOTICE, customerAlertsOn, siteBase, handleMyChatMember, TG_ROUTE, ORDERS_ROUTE,
 };
