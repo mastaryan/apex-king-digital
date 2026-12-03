@@ -15,8 +15,12 @@ const ORDERS_ROUTE = "/api/qwb/orders/webhook";
 const TG_COMMANDS = [
   { command: "start", description: "Start the bot" },
   { command: "link", description: "Link your QWB account" },
+  { command: "track", description: "Track your order" },
   { command: "help", description: "List commands" },
 ];
+
+const TRACK_DM_TEXT = "Track your order here: https://qwbiotech.com/track — enter your order number and the email address on the order.";
+const TRACK_GROUP_POINTER = "Tracking is private — message the bot directly and send /track there, or use qwbiotech.com/track";
 
 function env(name) { return process.env[name] || ""; }
 function tgToken() { return env("QWB_TG_BOT_TOKEN"); }
@@ -239,6 +243,30 @@ async function handleLink(userId, code, reply) {
   }
 }
 
+async function isChatAdmin(chatId, userId) {
+  try {
+    const m = await tg("getChatMember", { chat_id: chatId, user_id: userId });
+    return ["administrator", "creator"].includes(m?.status);
+  } catch { return false; }
+}
+
+// /track in a group: delete the attempt (admins exempt), post one pointer in
+// the same topic, then delete the pointer after 30 seconds. No order detail
+// ever goes in a group.
+async function handleGroupTrack(message) {
+  if (!(await isChatAdmin(message.chat.id, message.from?.id))) {
+    await tg("deleteMessage", { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {});
+  }
+  const sent = await tgSend(message.chat.id, TRACK_GROUP_POINTER,
+    message.message_thread_id ? { message_thread_id: message.message_thread_id } : {}).catch(() => null);
+  if (sent?.message_id) {
+    const timer = setTimeout(() => {
+      tg("deleteMessage", { chat_id: message.chat.id, message_id: sent.message_id }).catch(() => {});
+    }, 30000);
+    timer.unref?.();
+  }
+}
+
 async function handleTgMessage(message) {
   if (!message?.chat?.id || !message.text) return;
   const parts = message.text.trim().split(/\s+/);
@@ -258,8 +286,13 @@ async function handleTgMessage(message) {
     return;
   }
   if (command === "/link") { await handleLink(message.from.id, parts[1], reply); return; }
+  if (command === "/track") {
+    if (isPrivate) await reply(TRACK_DM_TEXT);
+    else await handleGroupTrack(message);
+    return;
+  }
   if (command === "/help" || command === "/commands") {
-    await reply("Commands:\n/start — start the bot\n/link CODE — link your QWB account\n/help — this list");
+    await reply("Commands:\n/start — start the bot\n/link CODE — link your QWB account\n/track — track your order\n/help — this list");
     return;
   }
 }
@@ -328,5 +361,6 @@ function mountQWBBot(app) {
 
 module.exports = {
   mountQWBBot, timingSafeEqualStr, staffText, customerText, staffChatFor,
-  flagFor, countryFor, staffOptions, nudgeText, nudgeTgFor, customerAlertsOn, siteBase, handleMyChatMember, TG_ROUTE, ORDERS_ROUTE,
+  flagFor, countryFor, staffOptions, nudgeText, nudgeTgFor, handleTgMessage, TG_COMMANDS,
+  TRACK_DM_TEXT, TRACK_GROUP_POINTER, customerAlertsOn, siteBase, handleMyChatMember, TG_ROUTE, ORDERS_ROUTE,
 };
