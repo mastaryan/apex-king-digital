@@ -327,6 +327,55 @@ async function handleLink(platform, userId, code, reply) {
   }
 }
 
+// ---------- /track ----------
+const TRACK_STATUS = {
+  unpaid: "waiting for payment",
+  pending_verification: "payment proof received — being checked",
+  paid: "paid — being prepared",
+  processing: "being prepared",
+  shipped: "shipped",
+  delivered: "delivered",
+  cancelled: "cancelled",
+};
+
+function escHtml(s) {
+  return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function trackingLine(carrier, number, url) {
+  const num = escHtml(number);
+  let link = null;
+  try {
+    const u = new URL(String(url || ""));
+    if (["http:", "https:"].includes(u.protocol)) link = u.toString();
+  } catch { link = null; }
+  const lines = [];
+  if (carrier) lines.push(`Carrier: ${escHtml(carrier)}`);
+  if (link) lines.push(`Track on ${escHtml(carrier || "carrier")}: <a href="${escHtml(link)}">${num}</a>`);
+  else lines.push(`Tracking: ${num}`);
+  return lines;
+}
+
+function trackOrderText(order) {
+  const lines = [`📦 ${escHtml(order.number)} — ${TRACK_STATUS[order.status] || escHtml(order.status)}`];
+  if (order.tracking_number) lines.push(...trackingLine(order.carrier, order.tracking_number, order.tracking_url));
+  const up = order.latest_update;
+  if (up) {
+    if (up.stage) lines.push(escHtml(up.stage));
+    if (up.note) lines.push(escHtml(up.note));
+    if (up.local_tracking) lines.push(...trackingLine(up.local_carrier, up.local_tracking, up.local_tracking_url));
+  }
+  return lines.join("\n");
+}
+
+async function handleTrack(userId, reply) {
+  const { status, data } = await siteCall("/api/bot/track", { telegram_id: String(userId) });
+  if (status !== 200 || !data) { await reply("Tracking hit a problem. Try again in a bit."); return; }
+  if (!data.linked) { await reply("Tap Connect Telegram on your Lucypeptide account page, or send /link CODE here in this private chat."); return; }
+  if (!data.orders?.length) { await reply(`You have no orders yet.\nShop: ${SITE_BASE}`); return; }
+  for (const order of data.orders) await reply(trackOrderText(order));
+}
+
 async function handleTgMessage(message) {
   if (!message?.chat?.id) return;
   const inMainGroup = String(message.chat.id) === String(groupId());
@@ -356,8 +405,17 @@ async function handleTgMessage(message) {
     return;
   }
   if (command === "/lottery") { await reply(nextDrawText()); return; }
+  if (command === "/track") {
+    if (message.chat.type !== "private") {
+      await reply("Order tracking happens in a private chat with the bot — tap the bot's name → Start, then send /track.");
+      return;
+    }
+    const replyHtml = (t) => tgSend(message.chat.id, t, { parse_mode: "HTML", ...(message.message_thread_id ? { message_thread_id: message.message_thread_id } : {}) });
+    await handleTrack(message.from.id, replyHtml);
+    return;
+  }
   if (command === "/help" || command === "/commands") {
-    await reply("Commands:\n/start — start the bot\n/link CODE — link your Lucypeptide account\n/lottery — next drawing and prize\n/help — this list");
+    await reply("Commands:\n/start — start the bot\n/link CODE — link your Lucypeptide account\n/track — where your order is\n/lottery — next drawing and prize\n/help — this list");
     return;
   }
   if (command === "/drawtest" && inStaff) { await drawTest(reply); return; }
@@ -561,5 +619,5 @@ function mountLucyBot(app) {
 
 module.exports = {
   mountLucyBot, beijingParts, prizeForWeekday, pickWinner, timingSafeEqualStr,
-  staffText, staffOptions, customerText, nudgeText, nudgeOptions, nextDrawText, filterTgRoster, isDiscordEligible, slotFrame, tgMention, TG_ROUTE, ORDERS_ROUTE,
+  staffText, staffOptions, customerText, nudgeText, nudgeOptions, trackOrderText, nextDrawText, filterTgRoster, isDiscordEligible, slotFrame, tgMention, TG_ROUTE, ORDERS_ROUTE,
 };
