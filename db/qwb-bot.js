@@ -272,13 +272,13 @@ async function handleGroupTrack(message) {
   }
 }
 
-// Welcome post: main QWB group, WELCOME topic (thread 1), right behind
+// Welcome post: main QWB group, WELCOME topic (the General topic,
+// t.me/c/3803680316/1), right behind
 // Rose's welcome. Trigger on the join itself — bots can't see Rose's post.
 // Warehouse buttons carry UTM tags so welcome traffic is measurable.
 // No bots welcomed, no re-welcome within 24 hours, and our post
 // auto-deletes after 12 hours (Rose's posts stay).
 const WELCOME_CHAT_ID = "-1003803680316";
-const WELCOME_THREAD_ID = 1;
 const WELCOME_DEDUPE_MS = 24 * 60 * 60 * 1000;
 const WELCOME_DELETE_MS = 12 * 60 * 60 * 1000;
 const WELCOME_KEYBOARD = { inline_keyboard: [
@@ -390,8 +390,10 @@ async function welcomeUser(user) {
   const stamp = await claimWelcome(user.id);
   if (!stamp) return false;
   try {
+    // No message_thread_id: WELCOME is the General topic, and Telegram
+    // rejects thread 1 with "message thread not found" (Dec 8 joins).
+    // Omitting it lands the post in General.
     const sent = await tgSend(WELCOME_CHAT_ID, welcomeText(user), {
-      message_thread_id: WELCOME_THREAD_ID,
       parse_mode: "HTML",
       reply_markup: WELCOME_KEYBOARD,
     });
@@ -583,5 +585,5 @@ module.exports = {
   mountQWBBot, timingSafeEqualStr, staffText, customerText, staffChatFor,
   flagFor, countryFor, staffOptions, nudgeText, nudgeTgFor, handleTgMessage, TG_COMMANDS,
   TRACK_DM_TEXT, TRACK_GROUP_POINTER, linkTier, PDFHOST_NOTICE, customerAlertsOn, siteBase, handleMyChatMember, TG_ROUTE, ORDERS_ROUTE,
-  WELCOME_CHAT_ID, WELCOME_THREAD_ID, WELCOME_KEYBOARD, welcomeText, welcomeUser, handleChatMember, handleNewChatMembers,
+  WELCOME_CHAT_ID, WELCOME_KEYBOARD, welcomeText, welcomeUser, handleChatMember, handleNewChatMembers,
 };
