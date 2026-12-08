@@ -58,7 +58,7 @@ function flagFor(ev) {
 // ---------- storage (Postgres when available, memory fallback) ----------
 let pool = null;
 try { pool = require("./pg").getPool(); } catch { pool = null; }
-const mem = { links: new Map(), events: new Set() };
+const mem = { links: new Map(), events: new Set(), welcomes: new Map(), welcomePosts: new Map() };
 
 async function dbInit() {
   if (!pool) { console.warn("qwb bot: no DATABASE_URL, using in-memory store"); return; }
@@ -66,6 +66,11 @@ async function dbInit() {
     customer_id TEXT PRIMARY KEY, tg_user_id TEXT)`);
   await pool.query(`CREATE TABLE IF NOT EXISTS qwb_events (
     event_id TEXT PRIMARY KEY, seen_at TIMESTAMPTZ DEFAULT now())`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS qwb_welcomes (
+    user_id TEXT PRIMARY KEY, welcomed_at TIMESTAMPTZ DEFAULT now())`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS qwb_welcome_posts (
+    chat_id TEXT, message_id BIGINT, delete_at TIMESTAMPTZ,
+    PRIMARY KEY (chat_id, message_id))`);
 }
 
 async function linkSave(customerId, userId) {
@@ -267,6 +272,155 @@ async function handleGroupTrack(message) {
   }
 }
 
+// Welcome post: main QWB group, WELCOME topic (thread 1), right behind
+// Rose's welcome. Trigger on the join itself — bots can't see Rose's post.
+// Warehouse buttons carry UTM tags so welcome traffic is measurable.
+// No bots welcomed, no re-welcome within 24 hours, and our post
+// auto-deletes after 12 hours (Rose's posts stay).
+const WELCOME_CHAT_ID = "-1003803680316";
+const WELCOME_THREAD_ID = 1;
+const WELCOME_DEDUPE_MS = 24 * 60 * 60 * 1000;
+const WELCOME_DELETE_MS = 12 * 60 * 60 * 1000;
+const WELCOME_KEYBOARD = { inline_keyboard: [
+  [
+    { text: "🇨🇳 China", url: "https://qwbiotech.com/shop?warehouse=china&utm_source=telegram&utm_medium=welcome&utm_campaign=warehouse_china" },
+    { text: "🇦🇺 Australia", url: "https://qwbiotech.com/shop?warehouse=australia&utm_source=telegram&utm_medium=welcome&utm_campaign=warehouse_australia" },
+    { text: "🇬🇧 UK", url: "https://qwbiotech.com/shop?warehouse=uk&utm_source=telegram&utm_medium=welcome&utm_campaign=warehouse_uk" },
+  ],
+  [{ text: "🌐 qwbiotech.com", url: "https://qwbiotech.com/?utm_source=telegram&utm_medium=welcome&utm_campaign=website" }],
+  [
+    { text: "🧪 View COAs", url: "https://qwbiotech.com/coas?utm_source=telegram&utm_medium=welcome&utm_campaign=coas" },
+    { text: "📦 Track your order", url: "https://qwbiotech.com/track?utm_source=telegram&utm_medium=welcome&utm_campaign=track" },
+  ],
+] };
+
+function escapeHtml(s) {
+  return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function welcomeText(user) {
+  const name = user?.username
+    ? `@${escapeHtml(user.username)}`
+    : `<a href="tg://user?id=${user?.id}">${escapeHtml(user?.first_name || "there")}</a>`;
+  return `👋 Welcome to QWB, ${name}!\n\n🛒 Order on our website — pick your warehouse:`;
+}
+
+// Atomically claim the welcome slot so the chat_member update and the
+// new_chat_members service message for the same join can't double-post.
+// Returns a claim stamp, or null if welcomed within the last 24 hours.
+async function claimWelcome(userId) {
+  if (!pool) {
+    const now = Date.now();
+    const last = mem.welcomes.get(String(userId));
+    if (last && now - last < WELCOME_DEDUPE_MS) return null;
+    mem.welcomes.set(String(userId), now);
+    return now;
+  }
+  const r = await pool.query(
+    `INSERT INTO qwb_welcomes (user_id, welcomed_at) VALUES ($1, now())
+     ON CONFLICT (user_id) DO UPDATE SET welcomed_at = now()
+     WHERE qwb_welcomes.welcomed_at <= now() - interval '24 hours'
+     RETURNING welcomed_at`, [String(userId)]);
+  return r.rows[0]?.welcomed_at || null;
+}
+
+async function releaseWelcome(userId, stamp) {
+  if (!stamp) return;
+  if (!pool) {
+    if (mem.welcomes.get(String(userId)) === stamp) mem.welcomes.delete(String(userId));
+    return;
+  }
+  await pool.query("DELETE FROM qwb_welcomes WHERE user_id=$1 AND welcomed_at=$2",
+    [String(userId), stamp]).catch(() => {});
+}
+
+async function forgetWelcomePost(chatId, messageId) {
+  mem.welcomePosts.delete(`${chatId}:${messageId}`);
+  if (pool) {
+    await pool.query("DELETE FROM qwb_welcome_posts WHERE chat_id=$1 AND message_id=$2",
+      [String(chatId), messageId]).catch(() => {});
+  }
+}
+
+async function deleteWelcomePost(chatId, messageId) {
+  try {
+    await tg("deleteMessage", { chat_id: chatId, message_id: messageId });
+  } catch (e) {
+    if (!/not found|can't be deleted|message to delete/i.test(e.message)) {
+      console.error("qwb welcome delete:", e.message);
+      scheduleWelcomeDelete(chatId, messageId, 10 * 60 * 1000); // retry
+      return;
+    }
+  }
+  await forgetWelcomePost(chatId, messageId);
+}
+
+function scheduleWelcomeDelete(chatId, messageId, delayMs) {
+  const timer = setTimeout(() => { deleteWelcomePost(chatId, messageId).catch(() => {}); },
+    Math.max(0, delayMs));
+  timer.unref?.();
+}
+
+async function rememberWelcomePost(chatId, messageId) {
+  const deleteAt = Date.now() + WELCOME_DELETE_MS;
+  mem.welcomePosts.set(`${chatId}:${messageId}`, deleteAt);
+  if (pool) {
+    await pool.query(
+      `INSERT INTO qwb_welcome_posts (chat_id, message_id, delete_at)
+       VALUES ($1,$2, now() + interval '12 hours')
+       ON CONFLICT (chat_id, message_id) DO NOTHING`,
+      [String(chatId), messageId]).catch((e) => console.error("qwb welcome post save:", e.message));
+  }
+  scheduleWelcomeDelete(chatId, messageId, WELCOME_DELETE_MS);
+}
+
+// After a restart, re-arm deletion for welcome posts still up and clear
+// any that came due while the service was down.
+async function restoreWelcomePosts() {
+  if (!pool) return;
+  const r = await pool.query("SELECT chat_id, message_id, delete_at FROM qwb_welcome_posts");
+  for (const row of r.rows) {
+    scheduleWelcomeDelete(row.chat_id, Number(row.message_id),
+      new Date(row.delete_at).getTime() - Date.now());
+  }
+}
+
+async function welcomeUser(user) {
+  if (!user?.id || user.is_bot) return false;
+  const stamp = await claimWelcome(user.id);
+  if (!stamp) return false;
+  try {
+    const sent = await tgSend(WELCOME_CHAT_ID, welcomeText(user), {
+      message_thread_id: WELCOME_THREAD_ID,
+      parse_mode: "HTML",
+      reply_markup: WELCOME_KEYBOARD,
+    });
+    if (sent?.message_id) await rememberWelcomePost(WELCOME_CHAT_ID, sent.message_id);
+    return true;
+  } catch (e) {
+    console.error("qwb welcome send:", e.message);
+    await releaseWelcome(user.id, stamp);
+    return false;
+  }
+}
+
+function joinedStatus(member) {
+  if (!member) return false;
+  if (member.status === "restricted") return member.is_member !== false;
+  return ["member", "administrator", "creator"].includes(member.status);
+}
+
+async function handleChatMember(cm) {
+  if (String(cm?.chat?.id) !== WELCOME_CHAT_ID) return;
+  if (joinedStatus(cm.old_chat_member) || !joinedStatus(cm.new_chat_member)) return;
+  await welcomeUser(cm.new_chat_member.user);
+}
+
+async function handleNewChatMembers(message) {
+  if (String(message?.chat?.id) !== WELCOME_CHAT_ID) return;
+  for (const user of message.new_chat_members || []) await welcomeUser(user);
+}
+
 // Link moderation: pdfhost.io = delete + ban + public notice; any other
 // non-allowlisted link = silent delete. Admins and bots are exempt;
 // qwbiotech.com links are always allowed.
@@ -329,7 +483,9 @@ async function moderateGroupMessage(message) {
 }
 
 async function handleTgMessage(message) {
-  if (!message?.chat?.id || (!message.text && !message.caption)) return;
+  if (!message?.chat?.id) return;
+  if (message.new_chat_members?.length) { await handleNewChatMembers(message); return; }
+  if (!message.text && !message.caption) return;
   const parts = (message.text || "").trim().split(/\s+/).filter(Boolean);
   const command = (parts[0] || "").toLowerCase().split("@")[0];
   const reply = (t) => tgSend(message.chat.id, t, message.message_thread_id ? { message_thread_id: message.message_thread_id } : {});
@@ -382,7 +538,7 @@ async function initTelegram() {
   const me = await tg("getMe");
   console.log(`qwb bot: Telegram online as @${me.username}`);
   await tg("setMyCommands", { commands: TG_COMMANDS }).catch(() => {});
-  const payload = { url: webhookUrl(), allowed_updates: ["message", "my_chat_member"] };
+  const payload = { url: webhookUrl(), allowed_updates: ["message", "my_chat_member", "chat_member"] };
   const secret = env("QWB_WEBHOOK_SECRET");
   if (/^[A-Za-z0-9_-]{1,256}$/.test(secret)) payload.secret_token = secret;
   await tg("setWebhook", payload);
@@ -412,10 +568,12 @@ function mountQWBBot(app) {
       const update = req.body || {};
       if (update.message) await handleTgMessage(update.message);
       if (update.my_chat_member) await handleMyChatMember(update.my_chat_member);
+      if (update.chat_member) await handleChatMember(update.chat_member);
     } catch (e) { console.error("qwb TG update:", e.message); }
   });
 
   dbInit()
+    .then(() => restoreWelcomePosts())
     .then(() => initTelegram())
     .catch((e) => console.error("qwb bot init:", e.message));
   return true;
@@ -425,4 +583,5 @@ module.exports = {
   mountQWBBot, timingSafeEqualStr, staffText, customerText, staffChatFor,
   flagFor, countryFor, staffOptions, nudgeText, nudgeTgFor, handleTgMessage, TG_COMMANDS,
   TRACK_DM_TEXT, TRACK_GROUP_POINTER, linkTier, PDFHOST_NOTICE, customerAlertsOn, siteBase, handleMyChatMember, TG_ROUTE, ORDERS_ROUTE,
+  WELCOME_CHAT_ID, WELCOME_THREAD_ID, WELCOME_KEYBOARD, welcomeText, welcomeUser, handleChatMember, handleNewChatMembers,
 };
