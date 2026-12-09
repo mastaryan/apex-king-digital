@@ -312,6 +312,9 @@ try { require('./db/qwb-bot').mountQWBBot(app); } catch (e) { console.error('qwb
 // QY Peptides bot — alerts, COA posts, /track, guard, FAQ (existing service)
 try { require('./db/qy-bot').mountQYBot(app); } catch (e) { console.error('qy bot mount', e.message); }
 
+// Habibi Labs bot — polling, moved in from apothecary-bot worker Dec 9
+try { require('./db/habibi-bot/bot').mountHabibiBot(); } catch (e) { console.error('habibi bot mount', e.message); }
+
 // Mister TV IPTV Support discovery bot webhook (existing service, no new worker)
 try {
   const iptvBot = require('./db/mrtv-iptv-bot/webhook');
