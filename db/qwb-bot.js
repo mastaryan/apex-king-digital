@@ -3,7 +3,8 @@
 //
 // Env vars (all set on apex-dashboard):
 //   QWB_TG_BOT_TOKEN, QWB_WEBHOOK_SECRET, QWB_SITE_BASE_URL
-//   QWB_TG_STAFF_CHAT_ID (the one staff alerts group, all warehouses)
+//   QWB_TG_STAFF_CHAT_ID (main staff alerts group; China + unknown)
+//   QWB_TG_STAFF_CHAT_ID_AU / _UK (per-warehouse rooms; defaults below)
 //   QWB_CUSTOMER_ALERTS ("on" enables customer DMs; default off = staff only)
 "use strict";
 
@@ -27,8 +28,15 @@ function tgToken() { return env("QWB_TG_BOT_TOKEN"); }
 function siteBase() { return env("QWB_SITE_BASE_URL").replace(/\/$/, ""); }
 function customerAlertsOn() { return env("QWB_CUSTOMER_ALERTS").toLowerCase() === "on"; }
 
-// One staff group for all warehouses.
-function staffChatFor() {
+// Per-warehouse alert rooms (Dec 9): AU and UK alerts go to their own
+// private rooms so scoped staff only see their warehouse. China and
+// unknown-warehouse alerts stay in the main alerts room.
+const AU_ALERTS_CHAT_ID = "-1005966114588"; // QWB Australia Alerts
+const UK_ALERTS_CHAT_ID = "-1005904351225"; // QWB UK Alerts
+function staffChatFor(ev) {
+  const key = countryFor(ev);
+  if (key === "AU") return env("QWB_TG_STAFF_CHAT_ID_AU") || AU_ALERTS_CHAT_ID;
+  if (key === "UK") return env("QWB_TG_STAFF_CHAT_ID_UK") || UK_ALERTS_CHAT_ID;
   return env("QWB_TG_STAFF_CHAT_ID");
 }
 
@@ -127,6 +135,13 @@ async function tg(method, payload = {}) {
 
 async function tgSend(chatId, text, options = {}) {
   return tg("sendMessage", { chat_id: chatId, text, disable_web_page_preview: true, ...options });
+}
+
+// Reply in the same topic. Thread 1 is the General topic — Telegram
+// rejects message_thread_id 1 on send, so omit it there.
+function threadOptions(message) {
+  const id = message?.message_thread_id;
+  return id && id !== 1 ? { message_thread_id: id } : {};
 }
 
 // Staff-alert button when the payload carries staff_url:
@@ -263,7 +278,7 @@ async function handleGroupTrack(message) {
     await tg("deleteMessage", { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {});
   }
   const sent = await tgSend(message.chat.id, TRACK_GROUP_POINTER,
-    message.message_thread_id ? { message_thread_id: message.message_thread_id } : {}).catch(() => null);
+    threadOptions(message)).catch(() => null);
   if (sent?.message_id) {
     const timer = setTimeout(() => {
       tg("deleteMessage", { chat_id: message.chat.id, message_id: sent.message_id }).catch(() => {});
@@ -423,10 +438,13 @@ async function handleNewChatMembers(message) {
   for (const user of message.new_chat_members || []) await welcomeUser(user);
 }
 
-// Link moderation: pdfhost.io = delete + ban + public notice; any other
-// non-allowlisted link = silent delete. Admins and bots are exempt;
-// qwbiotech.com links are always allowed.
+// Spam guard. Ban tier (delete + ban + standing notice): pdfhost.io
+// links, forum/community promos, mention-spam pitches. Tier 2: any
+// other non-allowlisted link = silent delete (live since Dec 3).
+// No username in the main group = delete + short notice, no ban.
+// Admins and bots are exempt throughout; qwbiotech.com links allowed.
 const PDFHOST_NOTICE = "🚫 Caught one: pdfhost spam deleted and the poster is banned — @QWBOrdersBot on duty. 发广告的？慢走不送 👋\nThe only website allowed in here is qwbiotech.com — place your order there today.";
+const NO_USERNAME_NOTICE = "Set a Telegram username to post in this group.";
 const LINK_RE = /(?:https?:\/\/|www\.)[^\s<>()]+|\b(?:t\.me|wa\.me|discord\.gg)\/[^\s<>()]+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|gg|me|co|site|shop|store|xyz|top|info|biz|online|link|app|dev|tv|cc|ru|cn|uk|au|us|eu|one|live|pro|vip|club|fun|icu|buzz|work|life|world|today|agency|digital|media|network|systems|technology|solutions|services|group|company|business|global|international|center|support|help|zone|city|land|house|farm|market|deals|sale|sales|express|delivery|shipping|download|files|drive|cloud|host|hosting|server|website|blog|news|video|stream|watch|game|casino|bet|poker|win|free|offer|promo|discount|coupon|deal|buy|sell|wholesale|supplier|vendor|telegram|discord|whatsapp|facebook|instagram|twitter|tiktok|youtube|google|amazon|paypal|crypto|wallet|bank|finance|money|health|medical|pharma|peptide|peptides|steroid|sarms|research|labs|lab|biotech|pharmacy|drug|medicine|supplement|protein|fitness|gym|diet|travel|hotel|flight|ticket|booking|rent|car|home|estate|property|school|education|job|jobs|career|law|legal|gov|ai)(?:\/[^\s<>()]*)?/gi;
 
 function hostOf(candidate) {
@@ -464,22 +482,108 @@ function linkTier(message) {
   return 0;
 }
 
+function messageText(message) {
+  return [message.text, message.caption].filter(Boolean).join("\n");
+}
+
+// Promoting another peptide forum/community/group/channel. Match the
+// pattern, not one exact phrase — wording rotates.
+const FORUM_PROMO_RES = [
+  /\b(?:peptides?|glp(?:-?1)?)\b[^.!?\n]{0,25}\b(?:forum|community|group|channel)\b/i,
+  /\b(?:forum|community|group|channel)\b[^.!?\n]{0,25}\b(?:peptides?|glp(?:-?1)?)\b/i,
+  /\b(?:join|come join)\s+(?:our|my|the new|a new|another)\b[^.!?\n]{0,30}\b(?:forum|community|group|channel|discord)\b/i,
+  /\b(?:check out|visit|follow|subscribe to|head over to)\b[^.!?\n]{0,40}\b(?:forum|community|channel|discord)\b/i,
+  /\b(?:great|best|amazing|awesome|new|another)\s+(?:peptide\s+)?(?:forum|community|channel)\b/i,
+  /\b(?:forum|community|group|channel|source|seller|vendor)\b[^.!?\n]{0,60}\bworth checking out\b/i,
+  /\bworth checking out\b[^.!?\n]{0,60}\b(?:forum|community|group|channel|source|seller|vendor)\b/i,
+  /\b(?:forum|community|channel)\b[^.!?\n]{0,30}\b(?:join us|sign up|register|check it out)\b/i,
+];
+function isForumPromo(text) {
+  return FORUM_PROMO_RES.some((re) => re.test(text || ""));
+}
+
+// Mention-spam: the same @handle repeated (3+), or a pitch aimed at a
+// handle ("DM @x", "click @x", "@x best seller"). Pitch targets are
+// returned for an admin check — pitching an admin for help is not spam.
+function mentionAnalysis(message) {
+  const text = messageText(message);
+  const mentions = [];
+  for (const m of text.matchAll(/@([A-Za-z0-9_]{5,})/g)) {
+    mentions.push({ handle: m[1].toLowerCase(), index: m.index, length: m[0].length });
+  }
+  for (const [body, entities] of [[message.text, message.entities], [message.caption, message.caption_entities]]) {
+    for (const e of entities || []) {
+      if (e.type === "text_mention" && e.user?.id) {
+        mentions.push({ userId: e.user.id, index: e.offset, length: e.length });
+      }
+    }
+  }
+  const usable = mentions.filter((m) => m.handle !== "qwbordersbot");
+  const counts = new Map();
+  for (const m of usable) {
+    const key = m.handle || `id:${m.userId}`;
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const repeated = [...counts.values()].some((n) => n >= 3);
+  const pitch = [];
+  for (const m of usable) {
+    const before = text.slice(Math.max(0, m.index - 40), m.index);
+    const after = text.slice(m.index + m.length, m.index + m.length + 40);
+    const pitchBefore = /\b(?:click|message|dm|contact|talk to|order from|buy from|check out|follow|join|text|ping|seller|vendor|supplier|source)\b[^@.!?\n]{0,25}$/i.test(before);
+    const pitchAfter = /^\W{0,3}(?:dm|message|contact|order|buy|click|for orders?|for pricing|best prices?|seller|vendor|supplier)\b/i.test(after);
+    if (pitchBefore || pitchAfter) pitch.push(m);
+  }
+  return { repeated, pitch };
+}
+
+async function pitchMentionIsSpam(chatId, pitch) {
+  for (const m of pitch) {
+    let userId = m.userId;
+    if (!userId && m.handle) {
+      try {
+        const chat = await tg("getChat", { chat_id: `@${m.handle}` });
+        userId = chat?.id;
+      } catch { return true; } // pitch to an outside handle
+    }
+    if (userId && (await isChatAdmin(chatId, userId))) continue;
+    return true;
+  }
+  return false;
+}
+
+const SERVICE_FIELDS = ["left_chat_member", "pinned_message", "new_chat_title",
+  "new_chat_photo", "delete_chat_photo", "group_chat_created",
+  "supergroup_chat_created", "channel_chat_created", "forum_topic_created",
+  "forum_topic_edited", "forum_topic_closed", "forum_topic_reopened",
+  "general_forum_topic_hidden", "general_forum_topic_unhidden"];
+
 async function moderateGroupMessage(message) {
   if (message.chat.type === "private" || message.sender_chat || message.from?.is_bot) return false;
+  if (SERVICE_FIELDS.some((f) => message[f])) return false;
+  const inMain = String(message.chat.id) === WELCOME_CHAT_ID;
   const tier = linkTier(message);
-  if (!tier) return false;
+  const forum = inMain && isForumPromo(messageText(message));
+  const mention = inMain ? mentionAnalysis(message) : { repeated: false, pitch: [] };
+  const noUsername = inMain && !message.from?.username;
+  let banTier = tier === 1 || forum || mention.repeated;
+  if (!banTier && !mention.pitch.length && !noUsername && tier !== 2) return false;
   if (await isChatAdmin(message.chat.id, message.from?.id)) return false;
+  if (!banTier && mention.pitch.length) {
+    banTier = await pitchMentionIsSpam(message.chat.id, mention.pitch);
+    if (!banTier && !noUsername && tier !== 2) return false;
+  }
   await tg("deleteMessage", { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {});
-  if (tier === 1 && message.from?.id) {
+  if (banTier && message.from?.id) {
     let banned = false;
     try {
       await tg("banChatMember", { chat_id: message.chat.id, user_id: message.from.id });
       banned = true;
-    } catch (e) { console.error("qwb pdfhost ban:", e.message); }
+    } catch (e) { console.error("qwb spam ban:", e.message); }
     if (banned) {
-      await tgSend(message.chat.id, PDFHOST_NOTICE,
-        message.message_thread_id ? { message_thread_id: message.message_thread_id } : {}).catch(() => {});
+      await tgSend(message.chat.id, PDFHOST_NOTICE, threadOptions(message)).catch(() => {});
     }
+  } else if (noUsername) {
+    await tgSend(message.chat.id, NO_USERNAME_NOTICE, threadOptions(message)).catch(() => {});
   }
   return true;
 }
@@ -487,13 +591,13 @@ async function moderateGroupMessage(message) {
 async function handleTgMessage(message) {
   if (!message?.chat?.id) return;
   if (message.new_chat_members?.length) { await handleNewChatMembers(message); return; }
+  const isPrivate = message.chat.type === "private";
+  // Moderation first, even for media with no caption (no-username rule).
+  if (!isPrivate && (await moderateGroupMessage(message))) return;
   if (!message.text && !message.caption) return;
   const parts = (message.text || "").trim().split(/\s+/).filter(Boolean);
   const command = (parts[0] || "").toLowerCase().split("@")[0];
-  const reply = (t) => tgSend(message.chat.id, t, message.message_thread_id ? { message_thread_id: message.message_thread_id } : {});
-
-  const isPrivate = message.chat.type === "private";
-  if (!isPrivate && (await moderateGroupMessage(message))) return;
+  const reply = (t) => tgSend(message.chat.id, t, threadOptions(message));
   const hasStartPayload = command === "/start" && Boolean(parts[1]);
   if (!isPrivate && (command === "/link" || hasStartPayload)) {
     await tg("deleteMessage", { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {});
@@ -586,4 +690,5 @@ module.exports = {
   flagFor, countryFor, staffOptions, nudgeText, nudgeTgFor, handleTgMessage, TG_COMMANDS,
   TRACK_DM_TEXT, TRACK_GROUP_POINTER, linkTier, PDFHOST_NOTICE, customerAlertsOn, siteBase, handleMyChatMember, TG_ROUTE, ORDERS_ROUTE,
   WELCOME_CHAT_ID, WELCOME_KEYBOARD, welcomeText, welcomeUser, handleChatMember, handleNewChatMembers,
+  AU_ALERTS_CHAT_ID, UK_ALERTS_CHAT_ID, NO_USERNAME_NOTICE, isForumPromo, mentionAnalysis, moderateGroupMessage,
 };
