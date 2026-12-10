@@ -442,10 +442,11 @@ async function handleNewChatMembers(message) {
 // links, forum/community promos, mention-spam pitches. Tier 2: any
 // other non-allowlisted link = silent delete (live since Dec 3).
 // No username in the main group: plain text is allowed; links,
-// @mentions, and media = delete + short notice, no ban (spam still bans).
+// @mentions, and media = silent delete, no notice, no ban
+// (spam still bans). Dec 10: members were freaking out over the notice.
 // Admins and bots are exempt throughout; qwbiotech.com links allowed.
 const PDFHOST_NOTICE = "🚫 Caught one: pdfhost spam deleted and the poster is banned — @QWBOrdersBot on duty. 发广告的？慢走不送 👋\nThe only website allowed in here is qwbiotech.com — place your order there today.";
-const NO_USERNAME_NOTICE = "Set a Telegram username to post links or media in this group.";
+
 const LINK_RE = /(?:https?:\/\/|www\.)[^\s<>()]+|\b(?:t\.me|wa\.me|discord\.gg)\/[^\s<>()]+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|gg|me|co|site|shop|store|xyz|top|info|biz|online|link|app|dev|tv|cc|ru|cn|uk|au|us|eu|one|live|pro|vip|club|fun|icu|buzz|work|life|world|today|agency|digital|media|network|systems|technology|solutions|services|group|company|business|global|international|center|support|help|zone|city|land|house|farm|market|deals|sale|sales|express|delivery|shipping|download|files|drive|cloud|host|hosting|server|website|blog|news|video|stream|watch|game|casino|bet|poker|win|free|offer|promo|discount|coupon|deal|buy|sell|wholesale|supplier|vendor|telegram|discord|whatsapp|facebook|instagram|twitter|tiktok|youtube|google|amazon|paypal|crypto|wallet|bank|finance|money|health|medical|pharma|peptide|peptides|steroid|sarms|research|labs|lab|biotech|pharmacy|drug|medicine|supplement|protein|fitness|gym|diet|travel|hotel|flight|ticket|booking|rent|car|home|estate|property|school|education|job|jobs|career|law|legal|gov|ai)(?:\/[^\s<>()]*)?/gi;
 
 function hostOf(candidate) {
@@ -607,9 +608,8 @@ async function moderateGroupMessage(message) {
     if (banned) {
       await tgSend(message.chat.id, PDFHOST_NOTICE, threadOptions(message)).catch(() => {});
     }
-  } else if (noUsername) {
-    await tgSend(message.chat.id, NO_USERNAME_NOTICE, threadOptions(message)).catch(() => {});
   }
+  // No-username restricted post: silent delete, no notice.
   return true;
 }
 
@@ -715,5 +715,5 @@ module.exports = {
   flagFor, countryFor, staffOptions, nudgeText, nudgeTgFor, handleTgMessage, TG_COMMANDS,
   TRACK_DM_TEXT, TRACK_GROUP_POINTER, linkTier, PDFHOST_NOTICE, customerAlertsOn, siteBase, handleMyChatMember, TG_ROUTE, ORDERS_ROUTE,
   WELCOME_CHAT_ID, WELCOME_KEYBOARD, welcomeText, welcomeUser, handleChatMember, handleNewChatMembers,
-  AU_ALERTS_CHAT_ID, UK_ALERTS_CHAT_ID, NO_USERNAME_NOTICE, isForumPromo, mentionAnalysis, moderateGroupMessage, noUsernameRestricted,
+  AU_ALERTS_CHAT_ID, UK_ALERTS_CHAT_ID, isForumPromo, mentionAnalysis, moderateGroupMessage, noUsernameRestricted,
 };
