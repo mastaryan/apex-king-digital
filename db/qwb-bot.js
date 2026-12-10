@@ -441,10 +441,11 @@ async function handleNewChatMembers(message) {
 // Spam guard. Ban tier (delete + ban + standing notice): pdfhost.io
 // links, forum/community promos, mention-spam pitches. Tier 2: any
 // other non-allowlisted link = silent delete (live since Dec 3).
-// No username in the main group = delete + short notice, no ban.
+// No username in the main group: plain text is allowed; links,
+// @mentions, and media = delete + short notice, no ban (spam still bans).
 // Admins and bots are exempt throughout; qwbiotech.com links allowed.
 const PDFHOST_NOTICE = "🚫 Caught one: pdfhost spam deleted and the poster is banned — @QWBOrdersBot on duty. 发广告的？慢走不送 👋\nThe only website allowed in here is qwbiotech.com — place your order there today.";
-const NO_USERNAME_NOTICE = "Set a Telegram username to post in this group.";
+const NO_USERNAME_NOTICE = "Set a Telegram username to post links or media in this group.";
 const LINK_RE = /(?:https?:\/\/|www\.)[^\s<>()]+|\b(?:t\.me|wa\.me|discord\.gg)\/[^\s<>()]+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|gg|me|co|site|shop|store|xyz|top|info|biz|online|link|app|dev|tv|cc|ru|cn|uk|au|us|eu|one|live|pro|vip|club|fun|icu|buzz|work|life|world|today|agency|digital|media|network|systems|technology|solutions|services|group|company|business|global|international|center|support|help|zone|city|land|house|farm|market|deals|sale|sales|express|delivery|shipping|download|files|drive|cloud|host|hosting|server|website|blog|news|video|stream|watch|game|casino|bet|poker|win|free|offer|promo|discount|coupon|deal|buy|sell|wholesale|supplier|vendor|telegram|discord|whatsapp|facebook|instagram|twitter|tiktok|youtube|google|amazon|paypal|crypto|wallet|bank|finance|money|health|medical|pharma|peptide|peptides|steroid|sarms|research|labs|lab|biotech|pharmacy|drug|medicine|supplement|protein|fitness|gym|diet|travel|hotel|flight|ticket|booking|rent|car|home|estate|property|school|education|job|jobs|career|law|legal|gov|ai)(?:\/[^\s<>()]*)?/gi;
 
 function hostOf(candidate) {
@@ -551,6 +552,30 @@ async function pitchMentionIsSpam(chatId, pitch) {
   return false;
 }
 
+// Content a no-username account may not post: any link (qwbiotech.com
+// included), any @mention (the bot itself excepted, so commands work),
+// and any photo/video/media.
+const MEDIA_FIELDS = ["photo", "video", "animation", "document", "sticker",
+  "voice", "audio", "video_note"];
+function noUsernameRestricted(message) {
+  if (MEDIA_FIELDS.some((f) => message[f])) return true;
+  if (linkHosts(message).length) return true;
+  for (const entities of [message.entities, message.caption_entities]) {
+    for (const e of entities || []) {
+      if (e.type === "url" || e.type === "text_link" || e.type === "text_mention") return true;
+      if (e.type === "mention") {
+        const body = entities === message.entities ? message.text : message.caption;
+        const handle = String(body || "").slice(e.offset, e.offset + e.length).replace(/^@/, "").toLowerCase();
+        if (handle !== "qwbordersbot") return true;
+      }
+    }
+  }
+  for (const m of messageText(message).matchAll(/(^|[^\w@])@([A-Za-z0-9_]{5,})/g)) {
+    if (m[2].toLowerCase() !== "qwbordersbot") return true;
+  }
+  return false;
+}
+
 const SERVICE_FIELDS = ["left_chat_member", "pinned_message", "new_chat_title",
   "new_chat_photo", "delete_chat_photo", "group_chat_created",
   "supergroup_chat_created", "channel_chat_created", "forum_topic_created",
@@ -564,7 +589,7 @@ async function moderateGroupMessage(message) {
   const tier = linkTier(message);
   const forum = inMain && isForumPromo(messageText(message));
   const mention = inMain ? mentionAnalysis(message) : { repeated: false, pitch: [] };
-  const noUsername = inMain && !message.from?.username;
+  const noUsername = inMain && !message.from?.username && noUsernameRestricted(message);
   let banTier = tier === 1 || forum || mention.repeated;
   if (!banTier && !mention.pitch.length && !noUsername && tier !== 2) return false;
   if (await isChatAdmin(message.chat.id, message.from?.id)) return false;
@@ -690,5 +715,5 @@ module.exports = {
   flagFor, countryFor, staffOptions, nudgeText, nudgeTgFor, handleTgMessage, TG_COMMANDS,
   TRACK_DM_TEXT, TRACK_GROUP_POINTER, linkTier, PDFHOST_NOTICE, customerAlertsOn, siteBase, handleMyChatMember, TG_ROUTE, ORDERS_ROUTE,
   WELCOME_CHAT_ID, WELCOME_KEYBOARD, welcomeText, welcomeUser, handleChatMember, handleNewChatMembers,
-  AU_ALERTS_CHAT_ID, UK_ALERTS_CHAT_ID, NO_USERNAME_NOTICE, isForumPromo, mentionAnalysis, moderateGroupMessage,
+  AU_ALERTS_CHAT_ID, UK_ALERTS_CHAT_ID, NO_USERNAME_NOTICE, isForumPromo, mentionAnalysis, moderateGroupMessage, noUsernameRestricted,
 };
