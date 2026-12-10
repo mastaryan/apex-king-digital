@@ -981,7 +981,12 @@ function mountHome(app, authRequired) {
           altPayHtml += "<p>Paid with crypto last time? You can pay with crypto again — just reply to this email first and I'll confirm the wallet before you send.</p>";
         }
         const noteRuleText = codes.length ? "IMPORTANT: Put ONLY your account number in the Cash App note — nothing else. Anything extra in the note and the payment will be canceled.\n" : "";
-        const noteRuleHtml = codes.length ? "<p><strong>Important:</strong> Put ONLY your account number in the Cash App note — nothing else. Anything extra in the note and the payment will be canceled.</p>" : "";
+        const codeBoxHtml = codes.map(function (c) {
+          return "<div style=\"border:2px solid #888;border-radius:10px;padding:12px;margin:12px 0;text-align:center\">" +
+            "<div style=\"font-size:13px\">Your account number — tap and hold to copy:</div>" +
+            "<div style=\"font-family:monospace;font-size:24px;font-weight:700;letter-spacing:1px\">" + escapeHtml(c) + "</div></div>";
+        }).join("");
+        const noteRuleHtml = codes.length ? codeBoxHtml + "<p><strong>Important:</strong> Put ONLY your account number in the Cash App note — nothing else. Anything extra in the note and the payment will be canceled.</p>" : "";
         let text, html;
         if (g.rows.length === 1) {
           const r = g.rows[0];
@@ -999,7 +1004,6 @@ function mountHome(app, authRequired) {
             "<p>Hi " + escapeHtml(first) + ",</p>" +
             "<p>Your M.R. TV plan (" + escapeHtml(r.plan) + ") renews on " + escapeHtml(fmtLongDate(g.endIso)) + " — " + dl + " days from now.</p>" +
             "<p><strong>Amount due: " + escapeHtml(total) + "</strong></p>" +
-            (codes.length ? "<p>Your account number: <strong>" + escapeHtml(codes[0]) + "</strong></p>" : "") +
             payButtonHtml(totalC) +
             noteRuleHtml +
             altPayHtml +
@@ -1060,7 +1064,8 @@ function mountHome(app, authRequired) {
                   "⏰ Hi " + String(r.name || "").split(" ")[0] + " — your M.R. TV renews in " + dl + " days (" + fmtLongDate(g.endIso) + ").\n\n" +
                   (r.tv_count || 1) + " TV" + ((r.tv_count || 1) > 1 ? "s" : "") + ", " + r.plan + " — " + fmtCents(r.renewal_amount_cents) + "\n" +
                   "Pay here: " + cashAppUrl(r.renewal_amount_cents) + "\n\n" +
-                  "Put ONLY your account number " + (r.order_code || "") + " in the Cash App note — nothing else. Anything extra in the note and the payment will be canceled.\n\n" +
+                  "Put ONLY your account number in the Cash App note — nothing else. Anything extra in the note and the payment will be canceled.\n" +
+                  (r.order_code ? "Tap to copy:\n" + r.order_code + "\n\n" : "\n") +
                   "Questions? Reply here or email tv@watchmrtv.com");
               } catch (te) { console.error("renewal DM", te.message); }
             }
@@ -1106,6 +1111,15 @@ function mountHome(app, authRequired) {
           renewal_amount_cents: g.rows.reduce(function (s, r) { return s + (r.renewal_amount_cents || 0); }, 0),
         };
         const offer = winbackOffer(combined);
+        const wbCodes = [];
+        g.rows.forEach(function (r) { if (r.order_code && wbCodes.indexOf(r.order_code) < 0) wbCodes.push(r.order_code); });
+        const wbCodeBoxHtml = wbCodes.map(function (c) {
+          return "<div style=\"border:2px solid #888;border-radius:10px;padding:12px;margin:12px 0;text-align:center\">" +
+            "<div style=\"font-size:13px\">Your account number — tap and hold to copy:</div>" +
+            "<div style=\"font-family:monospace;font-size:24px;font-weight:700;letter-spacing:1px\">" + escapeHtml(c) + "</div></div>";
+        }).join("");
+        const wbNoteHtml = wbCodes.length ? wbCodeBoxHtml + "<p><strong>Important:</strong> Put ONLY your account number in the Cash App note — nothing else. Anything extra in the note and the payment will be canceled.</p>" : "";
+        const wbNoteText = wbCodes.length ? "IMPORTANT: Put ONLY your account number (" + wbCodes.join(", ") + ") in the Cash App note — nothing else. Anything extra in the note and the payment will be canceled.\n\n" : "";
         const first = String(g.rows[0].name || "").split(" ")[0] || "there";
         const expiryIso = addDaysISO(endIso, 30);
         const subject = offer.subject;
@@ -1117,6 +1131,7 @@ function mountHome(app, authRequired) {
           offer.detail + "\n\n" +
           "This offer expires " + fmtLongDate(expiryIso) + " — after that it's gone.\n\n" +
           offer.payLine + "\n\n" +
+          wbNoteText +
           "Just reply to this email once you've paid and I'll get you set back up.\n\n" +
           "Thanks,\nM.R. TV";
         const html =
@@ -1125,6 +1140,7 @@ function mountHome(app, authRequired) {
           "<p>Here's a comeback offer, just for you: <strong>" + escapeHtml(offer.headline) + "</strong>.<br>" + escapeHtml(offer.detail) + "</p>" +
           "<p>This offer expires " + escapeHtml(fmtLongDate(expiryIso)) + " — after that it's gone.</p>" +
           payButtonHtml(offer.payCents) +
+          wbNoteHtml +
           "<p>Just reply to this email once you've paid and I'll get you set back up.</p>" +
           "<p>Thanks,<br>M.R. TV</p>";
         try {
