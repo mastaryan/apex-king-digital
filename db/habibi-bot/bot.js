@@ -332,14 +332,22 @@ function siteStatusWord(status) {
 // A buyer's own site order, plain text (escaped by the caller like
 // the EZFormz reveal). The bot shows code, status, warehouse and
 // tracking — product names are not part of a site order here.
+// Returns HTML-safe text (callers must NOT esc() it again).
+// USA + UPS + 1Z tracking numbers link to UPS; all else plain.
 function formatSiteOrderForBuyer(o) {
   const lines = [];
-  lines.push(String((o && o.code) || 'Order') + ' — ' + siteStatusWord(o && o.status));
+  lines.push(esc(String((o && o.code) || 'Order')) + ' — ' + esc(siteStatusWord(o && o.status)));
   lines.push('Warehouse: ' + (o && o.warehouse === 'usa' ? 'USA' : 'China') +
     (o && o.source === 'gb' ? ' · Group buy' : ''));
   if (o && o.total_cents != null) lines.push('Total: ' + money(Number(o.total_cents) / 100));
   if (o && o.tracking_number) {
-    lines.push('Tracking: ' + o.tracking_number + (o.carrier ? ' (' + o.carrier + ')' : ''));
+    const tn = String(o.tracking_number).trim();
+    const linkable = o.warehouse === 'usa' &&
+      String(o.carrier || '').trim().toUpperCase() === 'UPS' && tn.startsWith('1Z');
+    const shown = linkable
+      ? '<a href="https://www.ups.com/track?tracknum=' + encodeURIComponent(tn) + '">' + esc(tn) + '</a>'
+      : esc(tn);
+    lines.push('Tracking: ' + shown + (o.carrier ? ' (' + esc(o.carrier) + ')' : ''));
   }
   return lines.join('\n');
 }
@@ -1214,7 +1222,7 @@ function startBot() {
     }
     if (!res.orders.length) return reply(msg, '🏪 <b>Habibi Labs site</b>\nNo site orders yet.');
     const parts = ['🏪 <b>Habibi Labs site orders</b>'];
-    for (const o of res.orders.slice(0, 10)) parts.push(esc(formatSiteOrderForBuyer(o)));
+    for (const o of res.orders.slice(0, 10)) parts.push(formatSiteOrderForBuyer(o));
     if (res.orders.length > 10) parts.push('…and ' + (res.orders.length - 10) + ' more.');
     return reply(msg, parts.join('\n'));
   }
@@ -1226,7 +1234,7 @@ function startBot() {
     for (const g of groups) {
       parts.push('<b>' + esc(g.label) + '</b>');
       for (const o of g.orders.slice(0, 5)) {
-        parts.push(esc(g.site ? formatSiteOrderForBuyer(o) : formatOrderForBuyer(o)));
+        parts.push(g.site ? formatSiteOrderForBuyer(o) : esc(formatOrderForBuyer(o)));
       }
       if (g.orders.length > 5) parts.push('…and ' + (g.orders.length - 5) + ' more.');
     }
