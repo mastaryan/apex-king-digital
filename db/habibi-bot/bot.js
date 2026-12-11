@@ -1237,9 +1237,15 @@ function startBot() {
   }
 
   async function runTrack(msg) {
-    let gb;
+    // EZFormz failure must never block the site orders: degrade
+    // to site-only with a note (2026-12-11, EZFormz key 401).
+    let gb = [];
+    let gbDown = false;
     try { gb = await ezAllOrders(GB_FORM_ID); }
-    catch (e) { return reply(msg, 'Could not reach the order system just now — try again in a minute.'); }
+    catch (e) {
+      gbDown = true;
+      console.error('[habibi] /track EZFormz fetch failed:', e.message);
+    }
     const groups = [
       { label: 'ARC November GB', orders: matchOrdersByUsername(gb, msg.from && msg.from.username) },
     ].filter((g) => g.orders.length);
@@ -1252,7 +1258,13 @@ function startBot() {
     } else if (site && !site.linked) {
       tail = SITE_LINK_LINE;
     }
+    if (gbDown) {
+      tail = (tail ? tail + '\n' : '') +
+        'Group buy lookup is unavailable right now — site orders above are current.';
+    }
     if (groups.length) return sendTrackResults(msg, groups, tail, true);
+    if (gbDown) return reply(msg, 'Could not reach the group buy order system just now — try again in a minute.' +
+      (tail ? '\n\n' + tail : ''));
     setSession(msg.chat.id, { flow: 'track_email' });
     return reply(msg, 'I could not match your Telegram username to an order. What email did you order with? Reply here and I will look it up — or /cancel.' +
       (tail ? '\n\n' + tail : ''));
