@@ -236,6 +236,17 @@ async function tgStaff(text, options = {}) {
 
 function staffText(ev) {
   if (SUPPORT_EVENTS.has(ev.event)) {
+    // Shipping-quote tickets carry a site-composed alert line with the
+    // customer, country, and box count — use it as the message body.
+    if (ev.quote_needed) {
+      if (ev.alert_text) return String(ev.alert_text);
+      const ref = ev.request_number || ev.order_number;
+      const parts = [`Shipping quote needed${ref ? ` — ${ref}` : ""}`];
+      if (ev.customer_name) parts.push(ev.customer_name);
+      if (ev.ship_to_country) parts.push(`ship to ${ev.ship_to_country}`);
+      if (ev.box_count != null) parts.push(`${ev.box_count} box${ev.box_count === 1 ? "" : "es"}`);
+      return `${parts.join(" · ")}. Enter the quote on the payment request in the backend; the customer confirms before paying.`;
+    }
     const out = [ev.event === "support.ticket_reply" ? "🎫 Support ticket reply" : "🎫 New support ticket"];
     if (ev.topic) out.push(`Topic: ${ev.topic}`);
     if (ev.subject) out.push(`Subject: ${ev.subject}`);
