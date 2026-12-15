@@ -530,7 +530,16 @@ function formatMemberAnnouncement(ev) {
   if (ev.kind === 'product_added') {
     return '🆕 <b>' + esc(ev.detail || 'Now in stock') + '</b>';
   }
+  if (ev.kind === 'apothecary_added') return formatApothecaryBatch([ev.detail]);
   return null;
+}
+
+// Apothecary drops: name only, no price/button/link. Events
+// arriving within ~2 minutes batch into one post (runtime queue).
+const APOTHECARY_BATCH_MS = 2 * 60 * 1000;
+function formatApothecaryBatch(names) {
+  const list = (names || []).map((n) => String(n || '').trim()).filter(Boolean);
+  return 'New in the Apothecary:\n' + list.map(esc).join('\n');
 }
 
 function planSiteEventActions(ev, liveDms, topics, memberTopics) {
@@ -558,6 +567,10 @@ function planSiteEventActions(ev, liveDms, topics, memberTopics) {
       to: 'member', topicId: m.store, text: formatMemberAnnouncement(ev),
       button: { text: 'Shop', url: SITE_API_BASE },
     });
+    return actions;
+  }
+  if (ev.kind === 'apothecary_added') {
+    actions.push({ to: 'member', topicId: m.store, text: formatMemberAnnouncement(ev), button: null });
     return actions;
   }
   if (ev.kind === 'support_created' || ev.kind === 'support_customer_reply' || ev.kind === 'support_closed') {
@@ -807,7 +820,7 @@ module.exports = {
   eventRefId, supportTicketId, supportTopic, siteTicketUrl, siteCoaUrl, siteEventTopicId,
   gbStatusAllowed,
   formatSiteEventAlert, formatMemberAnnouncement, siteBuyerDmText, planSiteEventActions, advanceSiteCursor,
-  cannonText, cannonButton, volleyChunks, CANNON_BREATHERS,
+  cannonText, cannonButton, formatApothecaryBatch, APOTHECARY_BATCH_MS, volleyChunks, CANNON_BREATHERS,
   isStaleEvent, shouldStandDown,
   createSiteClient, SITE_LINK_LINE, WELCOME,
   startPayloadAction, linkCommandAction, isGroupMember, checkGroupMembership,
@@ -1114,6 +1127,16 @@ function startBot() {
     } catch (e) { console.error('[habibi] cannon tap failed:', e.message); }
   });
 
+  async function maybeFlushApothecary() {
+    const store = loadStore();
+    const q = store.apothecaryQueue;
+    if (!q || !q.names || !q.names.length || Date.now() < (q.dueAt || 0)) return;
+    store.apothecaryQueue = { names: [] };
+    saveStore(store);
+    await executeSiteActions([{ to: 'member', topicId: MEMBER_TOPICS.store,
+      text: formatApothecaryBatch(q.names), button: null }]);
+  }
+
   async function pollSiteOnce() {
     if (!SITE_ENABLED || sitePollRunning) return;
     sitePollRunning = true;
@@ -1148,9 +1171,19 @@ function startBot() {
       });
       saveStore(store);
       await maybeAutoFireCannon();
+      await maybeFlushApothecary();
       const coaBurst = freshAll.filter((ev) => ev.kind === 'coa_added');
       let cannonLoaded = false;
       for (const ev of freshAll) {
+        if (ev.kind === 'apothecary_added') {
+          const s4 = loadStore();
+          const q = s4.apothecaryQueue || { names: [] };
+          q.names.push(String(ev.detail || '').trim());
+          q.dueAt = Date.now() + APOTHECARY_BATCH_MS;
+          s4.apothecaryQueue = q;
+          saveStore(s4);
+          continue;
+        }
         if (ev.kind === 'coa_added' && coaBurst.length >= CANNON_BURST_MIN) {
           if (!cannonLoaded) {
             cannonLoaded = true;
