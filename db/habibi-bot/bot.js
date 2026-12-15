@@ -471,6 +471,11 @@ function siteBuyerDmText(ev) {
   if (ev.kind === 'delivered') {
     return '📬 <b>Order delivered</b>\nYour Habibi Labs order <b>' + esc(ev.order_code) + '</b> was delivered.';
   }
+  if (ev.kind === 'order_update') {
+    // Staff-sent order update (update 18): code + message only,
+    // no items/totals/prices. DM only, never a staff card.
+    return 'Order update for order ' + esc(ev.order_code) + '.\n\n' + esc(ev.detail || '');
+  }
   if (ev.kind === 'support_reply') {
     const id = supportTicketId(ev);
     return '💬 <b>Support replied</b>\nWe replied to your support ticket' + (id ? ' #' + id : '') +
@@ -588,7 +593,12 @@ function planSiteEventActions(ev, liveDms, topics, memberTopics) {
   }
   const dm = siteBuyerDmText(ev);
   if (dm && ev.tg_user_id) {
-    if (liveDms) actions.push({ to: 'buyer', chatId: ev.tg_user_id, text: dm });
+    const button = ev.kind === 'order_update'
+      ? { text: 'Questions about this order?',
+          url: SITE_API_BASE + '/account.html?order_question=' +
+            encodeURIComponent(ev.order_code || '') + '#acctSupport' }
+      : null;
+    if (liveDms) actions.push({ to: 'buyer', chatId: ev.tg_user_id, text: dm, button });
     else actions.push({ to: 'ops', text: 'WOULD DM @' + (ev.tg_username || ev.tg_user_id) + ':\n' + dm });
   }
   return actions;
@@ -1011,7 +1021,11 @@ function startBot() {
           await bot.sendMessage(chatId, a.text, opts);
         } catch (e) { console.error('[habibi] site room alert failed:', e.message); }
       } else if (a.to === 'buyer') {
-        try { await bot.sendMessage(a.chatId, a.text, { parse_mode: 'HTML' }); }
+        try {
+          const opts = { parse_mode: 'HTML' };
+          if (a.button) opts.reply_markup = { inline_keyboard: [[{ text: a.button.text, url: a.button.url }]] };
+          await bot.sendMessage(a.chatId, a.text, opts);
+        }
         catch (e) {
           console.error('[habibi] site buyer DM failed:', e.message);
           await opsAlert('Site buyer DM could not be delivered:\n' + a.text);
