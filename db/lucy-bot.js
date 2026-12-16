@@ -215,7 +215,7 @@ async function tgSend(chatId, text, options = {}) {
 // order events get "View order", support events get "View ticket".
 const ORDER_EVENTS = new Set([
   "order.placed", "order.proof_uploaded", "order.payment_confirmed",
-  "order.cancelled", "order.shipped",
+  "order.cancelled", "order.shipped", "order.approval_stale",
 ]);
 const SUPPORT_EVENTS = new Set(["support.ticket_created", "support.ticket_reply"]);
 function staffOptions(ev) {
@@ -252,6 +252,14 @@ function staffText(ev) {
     if (ev.subject) out.push(`Subject: ${ev.subject}`);
     if (ev.customer_name) out.push(`Customer: ${ev.customer_name}`);
     if (ev.order_number) out.push(`Order: ${ev.order_number}`);
+    return out.join("\n");
+  }
+  if (ev.event === "order.approval_stale") {
+    if (ev.alert_text) return String(ev.alert_text);
+    const out = ["⏰ This order is still pending approval"];
+    if (ev.order_number) out.push(`Order: ${ev.order_number}`);
+    if (ev.total != null) out.push(`Total: $${ev.total} ${ev.currency || "USD"}`);
+    if (ev.hours_waiting != null) out.push(`Proof received ${ev.hours_waiting} hour${ev.hours_waiting === 1 ? "" : "s"} ago. Please approve it in the backend.`);
     return out.join("\n");
   }
   const lines = {
