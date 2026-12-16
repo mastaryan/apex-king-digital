@@ -445,6 +445,13 @@ async function handleTgMessage(message) {
     await tgStaff(staffText(ev), staffOptions(ev));
     return;
   }
+  if (command === "/repoststale" && inStaff) {
+    const [, order, total, hours, url] = parts;
+    const ev = { event: "order.approval_stale", order_number: order, total, hours_waiting: Number(hours), staff_url: url };
+    if (!order || !total || !hours || !staffOptions(ev).reply_markup) { await reply("Use: /repoststale ORDER TOTAL HOURS STAFF_URL"); return; }
+    await tgStaff(staffText(ev), staffOptions(ev));
+    return;
+  }
 }
 
 async function handleChatMember(cm) {
