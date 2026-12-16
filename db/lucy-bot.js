@@ -256,7 +256,7 @@ function staffText(ev) {
   }
   if (ev.event === "order.approval_stale") {
     if (ev.alert_text) return String(ev.alert_text);
-    const out = ["⏰ This order is still pending approval"];
+    const out = ["💰 Payment submitted — still pending approval"];
     if (ev.order_number) out.push(`Order: ${ev.order_number}`);
     if (ev.total != null) out.push(`Total: $${ev.total} ${ev.currency || "USD"}`);
     if (ev.hours_waiting != null) out.push(`Proof received ${ev.hours_waiting} hour${ev.hours_waiting === 1 ? "" : "s"} ago. Please approve it in the backend.`);
