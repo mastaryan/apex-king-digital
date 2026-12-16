@@ -770,6 +770,12 @@ function mountHome(app, authRequired) {
         push("package", b.package);
       }
       if (b.adult_ok !== undefined) push("adult_ok", !!b.adult_ok);
+      if (b.email_opt_out !== undefined) {
+        // Broadcast opt-out toggle (CAN-SPAM, 2026-12-16). Column may not
+        // exist yet if schema.sql was never re-applied; ensure it first.
+        await require("./mrtv-provision").ensureEmailOptOutColumn();
+        push("email_opt_out", !!b.email_opt_out);
+      }
       if (b.needs_manual !== undefined) push("needs_manual", cleanStr(b.needs_manual, 500) || "");
       if (b.referred_by_code !== undefined) {
         // Referral linking (Ryan 2026-11-14): link/unlink this customer to a

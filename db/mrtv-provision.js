@@ -329,6 +329,88 @@ async function logEmail(o) {
   } catch (e) { console.error("email log", e.message); }
 }
 
+// ---------- Broadcast unsubscribe (CAN-SPAM, 2026-12-16) ----------
+// Every broadcast email carries a per-customer signed unsubscribe link
+// (footer + List-Unsubscribe headers, appended server-side in the
+// broadcast handler so callers can't forget). Renewal/transactional
+// mail is untouched. Token = HMAC-SHA256 over the customer id, keyed
+// with the existing API_TOKEN env secret (no new env var).
+const crypto = require("crypto");
+
+function unsubscribeSecret() {
+  return process.env.API_TOKEN || process.env.ADMIN_PASSWORD || "";
+}
+function signUnsubscribeToken(customerId, secret) {
+  return crypto.createHmac("sha256", secret || unsubscribeSecret())
+    .update("mrtv-unsubscribe:" + String(customerId)).digest("hex");
+}
+function verifyUnsubscribeToken(customerId, token, secret) {
+  const given = String(token || "");
+  if (!/^[0-9a-f]{64}$/.test(given)) return false;
+  const expected = signUnsubscribeToken(customerId, secret);
+  return crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected));
+}
+function unsubscribeUrl(customerId) {
+  const base = (process.env.PUBLIC_BASE_URL || "https://dashboard.apexkingdigital.com").replace(/\/$/, "");
+  return base + "/unsubscribe?c=" + encodeURIComponent(customerId) +
+    "&t=" + signUnsubscribeToken(customerId);
+}
+
+// Append the unsubscribe footer to one broadcast copy. Never
+// double-appends: if the body already contains this customer's
+// unsubscribe URL, it is left as-is.
+function appendUnsubscribeFooter(html, text, url) {
+  const href = url.replace(/&/g, "&amp;");
+  let outHtml = html;
+  if (outHtml.indexOf(url) === -1 && outHtml.indexOf(href) === -1) {
+    const footer = '<p style="font-size:12px;color:#888;">You\'re getting this because you\'re an M.R. TV customer. ' +
+      '<a href="' + href + '" style="color:#888;">Unsubscribe</a></p>';
+    outHtml = /<\/body>/i.test(outHtml)
+      ? outHtml.replace(/<\/body>/i, footer + "</body>")
+      : outHtml + footer;
+  }
+  let outText = text;
+  if (outText.indexOf(url) === -1) {
+    outText = outText + "\n\nYou're getting this because you're an M.R. TV customer. Unsubscribe: " + url;
+  }
+  return { html: outHtml, text: outText };
+}
+
+// Split broadcast rows into recipients/skipped. Opted-out customers are
+// skipped, and so is any other row sharing an opted-out email address
+// (duplicate rows must not defeat an opt-out).
+function partitionBroadcastRecipients(rows) {
+  const optedOutEmails = new Set();
+  for (const r of rows) {
+    if (r.email_opt_out) optedOutEmails.add(String(r.email || "").trim().toLowerCase());
+  }
+  const seen = new Set();
+  const recipients = [];
+  const skipped = [];
+  for (const r of rows) {
+    const email = String(r.email || "").trim().toLowerCase();
+    if (r.email_opt_out || optedOutEmails.has(email)) { skipped.push({ name: r.name, email: r.email, reason: "opted out" }); continue; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { skipped.push({ name: r.name, email: r.email, reason: "invalid email" }); continue; }
+    if (seen.has(email)) { skipped.push({ name: r.name, email: email, reason: "duplicate email" }); continue; }
+    seen.add(email);
+    recipients.push({ id: r.id, name: r.name, email: email });
+  }
+  return { recipients: recipients, skipped: skipped };
+}
+
+// schema.sql is not applied at boot (only via POST /api/admin/schema),
+// so make sure the column exists before first broadcast/unsubscribe
+// use. Idempotent; runs once per process.
+let emailOptOutColumnReady = null;
+function ensureEmailOptOutColumn() {
+  if (!emailOptOutColumnReady) {
+    emailOptOutColumnReady = getPool().query(
+      "ALTER TABLE mrtv_customers ADD COLUMN IF NOT EXISTS email_opt_out BOOLEAN NOT NULL DEFAULT FALSE"
+    ).catch((e) => { emailOptOutColumnReady = null; throw e; });
+  }
+  return emailOptOutColumnReady;
+}
+
 // Same payload shape as POST /api/mrtv/ledger/orders (inserted directly so
 // the provision click needs no HTTP-to-self).
 async function postLedgerOrder(o) {
@@ -1340,6 +1422,9 @@ function mountMrtvProvision(app, authRequired) {
   // dryRun?, confirm? }. Live sends require confirm=true; dryRun=true
   // returns the recipient list without sending anything. A 1s pause
   // between sends keeps the mailbox provider happy.
+  // CAN-SPAM (2026-12-16): opted-out customers are skipped, and every
+  // copy gets a signed unsubscribe footer + List-Unsubscribe headers
+  // appended here server-side, per recipient.
   app.post("/api/mrtv/email/broadcast", authRequired, async (req, res) => {
     try {
       if (needPg(req, res)) return;
@@ -1351,18 +1436,11 @@ function mountMrtvProvision(app, authRequired) {
       if (html.length > 200000) return res.status(400).json({ ok: false, error: "html body too large" });
       const dryRun = !!b.dryRun;
       if (!dryRun && b.confirm !== true) return res.status(400).json({ ok: false, error: "confirm=true required for a live broadcast" });
+      if (!dryRun && !unsubscribeSecret()) return res.status(500).json({ ok: false, error: "API_TOKEN not set; cannot sign unsubscribe links" });
+      await ensureEmailOptOutColumn();
       const { rows } = await getPool().query(
-        "SELECT id, name, email FROM mrtv_customers WHERE archived_at IS NULL AND email IS NOT NULL ORDER BY created_at ASC");
-      const seen = new Set();
-      const recipients = [];
-      const skipped = [];
-      for (const r of rows) {
-        const email = String(r.email || "").trim().toLowerCase();
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { skipped.push({ name: r.name, email: r.email, reason: "invalid email" }); continue; }
-        if (seen.has(email)) { skipped.push({ name: r.name, email: email, reason: "duplicate email" }); continue; }
-        seen.add(email);
-        recipients.push({ id: r.id, name: r.name, email: email });
-      }
+        "SELECT id, name, email, email_opt_out FROM mrtv_customers WHERE archived_at IS NULL AND email IS NOT NULL ORDER BY created_at ASC");
+      const { recipients, skipped } = partitionBroadcastRecipients(rows);
       if (dryRun) return res.json({ ok: true, dryRun: true, count: recipients.length, recipients: recipients, skipped: skipped });
       const ml = mailer();
       if (!ml) return res.status(500).json({ ok: false, error: "SMTP not configured on server" });
@@ -1371,7 +1449,16 @@ function mountMrtvProvision(app, authRequired) {
       const results = [];
       for (const rcpt of recipients) {
         try {
-          const info = await ml.sendMail({ from: loginFrom(), replyTo: "tv@watchmrtv.com", to: rcpt.email, subject: subject, text: text, html: html });
+          const url = unsubscribeUrl(rcpt.id);
+          const copy = appendUnsubscribeFooter(html, text, url);
+          const info = await ml.sendMail({
+            from: loginFrom(), replyTo: "tv@watchmrtv.com", to: rcpt.email,
+            subject: subject, text: copy.text, html: copy.html,
+            headers: {
+              "List-Unsubscribe": "<" + url + ">",
+              "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+            },
+          });
           await logEmail({ kind: "broadcast", customerId: rcpt.id, to: rcpt.email, subject: subject, info: info, ok: true });
           results.push({ email: rcpt.email, ok: true });
         } catch (e) {
@@ -1383,6 +1470,54 @@ function mountMrtvProvision(app, authRequired) {
       const sent = results.filter((r) => r.ok).length;
       res.json({ ok: true, sent: sent, failed: results.length - sent, results: results, skipped: skipped });
     } catch (e) { res.status(500).json({ ok: false, error: String(e.message || e).slice(0, 300) }); }
+  });
+
+  // UNSUBSCRIBE (CAN-SPAM, 2026-12-16): public, no auth. GET shows a
+  // confirm page whose button POSTs, so mail scanners prefetching the
+  // link don't unsubscribe people. POST (confirm button or one-click
+  // List-Unsubscribe-Post) verifies the signed token and sets
+  // email_opt_out. Bad/missing token: 400, nothing changes. Idempotent.
+  const unsubPage = (title, inner) =>
+    "<!doctype html><html><head><meta charset=\"utf-8\">" +
+    "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
+    "<title>" + title + " - M.R. TV</title></head>" +
+    "<body style=\"font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;background:#0d0e10;color:#f3f5f8;margin:0;padding:40px 20px;\">" +
+    "<div style=\"max-width:420px;margin:0 auto;text-align:center;\">" +
+    "<h1 style=\"font-size:22px;\">M.R. TV</h1>" + inner + "</div></body></html>";
+  const unsubParams = (req) => {
+    const c = String((req.query || {}).c || "");
+    const t = String((req.query || {}).t || "");
+    const ok = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(c) &&
+      verifyUnsubscribeToken(c, t);
+    return { c: c, t: t, ok: ok };
+  };
+  app.get("/unsubscribe", (req, res) => {
+    const p = unsubParams(req);
+    if (!p.ok) return res.status(400).type("html").send(unsubPage("Unsubscribe",
+      "<p>This unsubscribe link is not valid.</p>"));
+    const action = "/unsubscribe?c=" + encodeURIComponent(p.c) + "&amp;t=" + encodeURIComponent(p.t);
+    res.type("html").send(unsubPage("Unsubscribe",
+      "<p>Stop getting M.R. TV broadcast emails?</p>" +
+      "<p style=\"color:#8a919c;font-size:14px;\">Renewal reminders for your own subscription still come through.</p>" +
+      "<form method=\"POST\" action=\"" + action + "\">" +
+      "<button type=\"submit\" style=\"background:#c9ced6;color:#0d0e10;border:0;border-radius:8px;padding:13px 30px;font-size:16px;font-weight:bold;cursor:pointer;\">Unsubscribe</button></form>"));
+  });
+  app.post("/unsubscribe", async (req, res) => {
+    try {
+      const p = unsubParams(req);
+      if (!p.ok) return res.status(400).type("html").send(unsubPage("Unsubscribe",
+        "<p>This unsubscribe link is not valid.</p>"));
+      await ensureEmailOptOutColumn();
+      await getPool().query(
+        "UPDATE mrtv_customers SET email_opt_out = TRUE WHERE id = $1", [p.c]);
+      res.type("html").send(unsubPage("Unsubscribed",
+        "<p>You're unsubscribed from M.R. TV broadcast emails.</p>" +
+        "<p style=\"color:#8a919c;font-size:14px;\">Renewal reminders for your own subscription still come through.</p>"));
+    } catch (e) {
+      console.error("unsubscribe", e.message);
+      res.status(500).type("html").send(unsubPage("Unsubscribe",
+        "<p>Something went wrong. Please try again.</p>"));
+    }
   });
 
   // SEND-ONE (Ryan 2026-11-14): send one custom HTML email to a single
@@ -1949,4 +2084,4 @@ function mountMrtvProvision(app, authRequired) {
   });
 }
 
-module.exports = { mountMrtvProvision, fillLoginEmail, packFor, LOGIN_TEMPLATE, logEmail, sendTelegramPing, sendCustomerTgDm, getPanelCredits, applyReferralMonths, mrtvHasLink };
+module.exports = { mountMrtvProvision, fillLoginEmail, packFor, LOGIN_TEMPLATE, logEmail, sendTelegramPing, sendCustomerTgDm, getPanelCredits, applyReferralMonths, mrtvHasLink, signUnsubscribeToken, verifyUnsubscribeToken, unsubscribeUrl, appendUnsubscribeFooter, partitionBroadcastRecipients, ensureEmailOptOutColumn };
