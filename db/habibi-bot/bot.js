@@ -476,6 +476,15 @@ function siteBuyerDmText(ev) {
     // no items/totals/prices. DM only, never a staff card.
     return 'Order update for order ' + esc(ev.order_code) + '.\n\n' + esc(ev.detail || '');
   }
+  if (ev.kind === 'pay_nudge') {
+    return 'Payment request ' + esc(ev.order_code) + ' is still waiting for its payment proof.\n\n' +
+      'It stays open for about 30 more minutes. Upload your proof to finish, or it will expire ' +
+      'and you can start again from your account.';
+  }
+  if (ev.kind === 'pay_request_expired') {
+    return 'Payment request ' + esc(ev.order_code) + ' has expired, so no order was placed ' +
+      'and nothing was charged.\n\nYou can start again any time from your account.';
+  }
   if (ev.kind === 'support_reply') {
     const id = supportTicketId(ev);
     return '💬 <b>Support replied</b>\nWe replied to your support ticket' + (id ? ' #' + id : '') +
@@ -592,12 +601,19 @@ function planSiteEventActions(ev, liveDms, topics, memberTopics) {
     });
   }
   const dm = siteBuyerDmText(ev);
+  if (dm && !ev.tg_user_id) {
+    console.error('[habibi] buyer DM skipped, no tg_user_id:', ev.kind, ev.order_code || '');
+  }
   if (dm && ev.tg_user_id) {
     const button = ev.kind === 'order_update'
       ? { text: 'Questions about this order?',
           url: SITE_API_BASE + '/account.html?order_question=' +
             encodeURIComponent(ev.order_code || '') + '#acctSupport' }
-      : null;
+      : ev.kind === 'pay_nudge'
+        ? { text: 'Continue payment', url: SITE_API_BASE + '/account.html#acctOrders' }
+        : ev.kind === 'pay_request_expired'
+          ? { text: 'Start again', url: SITE_API_BASE + '/account.html#acctOrders' }
+          : null;
     if (liveDms) actions.push({ to: 'buyer', chatId: ev.tg_user_id, text: dm, button });
     else actions.push({ to: 'ops', text: 'WOULD DM @' + (ev.tg_username || ev.tg_user_id) + ':\n' + dm });
   }
