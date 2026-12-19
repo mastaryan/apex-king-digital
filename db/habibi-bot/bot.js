@@ -227,6 +227,31 @@ async function mirrorToDiscord(a) {
   } catch (e) { console.error('[habibi] Discord mirror failed:', e.message); }
 }
 
+async function discordDm(a) {
+  if (!discordClient || !discordClient.isReady()) return;
+  try {
+    const user = await discordClient.users.fetch(String(a.discordUserId));
+    const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
+    const embed = new EmbedBuilder().setColor(0xC9A227)
+      .setDescription(discordText(Object.assign({}, a, { button: null })).slice(0, 4000));
+    const payload = { embeds: [embed] };
+    if (a.button && a.button.url) {
+      payload.components = [new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setLabel(String(a.button.text).slice(0, 80))
+          .setStyle(ButtonStyle.Link).setURL(a.button.url))];
+    }
+    await user.send(payload);
+  } catch (e) { console.error('[habibi] Discord DM failed:', e.message); }
+}
+async function discordVerifiedCustomer(ev) {
+  if (!discordClient || !discordClient.isReady() || !ev.discord_user_id) return;
+  try {
+    const guild = await discordClient.guilds.fetch(DISCORD_GUILD_ID);
+    const member = await guild.members.fetch(String(ev.discord_user_id)).catch(() => null);
+    const role = guild.roles.cache.find((r) => r.name === 'Verified Customer');
+    if (member && role) await member.roles.add(role).catch(() => {});
+  } catch (e) { console.error('[habibi] Verified Customer failed:', e.message); }
+}
 async function discordRoleSync(ev) {
   if (!discordClient || !discordClient.isReady()) return;
   let detail = {};
@@ -814,8 +839,11 @@ function planSiteEventActions(ev, liveDms, topics, memberTopics) {
     });
   }
   const dm = siteBuyerDmText(ev);
-  if (dm && !ev.tg_user_id) {
+  if (dm && !ev.tg_user_id && !ev.discord_user_id) {
     console.error('[habibi] buyer DM skipped, no tg_user_id:', ev.kind, ev.order_code || '');
+  }
+  if (dm && !ev.tg_user_id && ev.discord_user_id && liveDms) {
+    actions.push({ to: 'buyer', chatId: null, discordUserId: ev.discord_user_id, text: dm, button: null });
   }
   if (dm && ev.tg_user_id) {
     const button = ev.kind === 'order_update'
@@ -827,7 +855,7 @@ function planSiteEventActions(ev, liveDms, topics, memberTopics) {
         : ev.kind === 'pay_request_expired'
           ? { text: 'Start again', url: SITE_API_BASE + '/account.html#acctOrders' }
           : null;
-    if (liveDms) actions.push({ to: 'buyer', chatId: ev.tg_user_id, text: dm, button });
+    if (liveDms) actions.push({ to: 'buyer', chatId: ev.tg_user_id, discordUserId: ev.discord_user_id || null, text: dm, button });
     else actions.push({ to: 'ops', text: 'WOULD DM @' + (ev.tg_username || ev.tg_user_id) + ':\n' + dm });
   }
   return actions;
@@ -1259,15 +1287,17 @@ function startBot() {
           await mirrorToDiscord(a);
         } catch (e) { console.error('[habibi] site room alert failed:', e.message); }
       } else if (a.to === 'buyer') {
-        try {
-          const opts = { parse_mode: 'HTML' };
-          if (a.button) opts.reply_markup = { inline_keyboard: [[{ text: a.button.text, url: a.button.url }]] };
-          await bot.sendMessage(a.chatId, a.text, opts);
+        if (a.chatId) {
+          try {
+            const opts = { parse_mode: 'HTML' };
+            if (a.button) opts.reply_markup = { inline_keyboard: [[{ text: a.button.text, url: a.button.url }]] };
+            await bot.sendMessage(a.chatId, a.text, opts);
+          } catch (e) {
+            console.error('[habibi] site buyer DM failed:', e.message);
+            await opsAlert('Site buyer DM could not be delivered:\n' + a.text);
+          }
         }
-        catch (e) {
-          console.error('[habibi] site buyer DM failed:', e.message);
-          await opsAlert('Site buyer DM could not be delivered:\n' + a.text);
-        }
+        if (a.discordUserId) await discordDm(a);
       } else if (a.to === 'ops') {
         await opsAlert(a.text);
       }
@@ -1480,6 +1510,7 @@ function startBot() {
           continue;
         }
         await executeSiteActions(planSiteEventActions(ev, LIVE_DMS));
+        if (ev.kind === 'payment_confirmed') await discordVerifiedCustomer(ev);
       }
       if (freshAll.length) {
         const s3 = loadStore();
