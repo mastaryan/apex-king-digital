@@ -86,6 +86,7 @@ const MEMBER_TOPICS = {
 // Discord mirror (Dec 18): same site events, second delivery
 // target. Channel IDs default to the Habibi Labs server build.
 const DISCORD_TOKEN = (process.env.HABIBI_DISCORD_TOKEN || '').trim();
+const DISCORD_GUILD_ID = (process.env.HABIBI_DISCORD_GUILD_ID || '1583676748653011137').trim();
 const DISCORD_CHANNELS = {
   usaWarehouse: (process.env.HABIBI_DISCORD_USA_CHANNEL_ID || '1583678829178650694').trim(),
   chinaWarehouse: (process.env.HABIBI_DISCORD_CHINA_CHANNEL_ID || '1583689308332761259').trim(),
@@ -130,7 +131,45 @@ function startDiscordMirror() {
   try {
     const { Client, GatewayIntentBits } = require('discord.js');
     discordClient = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers] });
-    discordClient.once('ready', () => console.error('[habibi] Discord mirror online as ' + discordClient.user.tag));
+    discordClient.once('ready', async () => {
+      console.error('[habibi] Discord mirror online as ' + discordClient.user.tag);
+      try {
+        const guild = await discordClient.guilds.fetch(DISCORD_GUILD_ID);
+        await guild.commands.set([{
+          name: 'connect',
+          description: 'Connect your Habibi Labs website account',
+          options: [{ name: 'code', description: 'Code from your account page at habibilabs.net', type: 3, required: true }],
+        }]);
+        console.error('[habibi] Discord /connect registered in guild ' + DISCORD_GUILD_ID);
+      } catch (e) { console.error('[habibi] Discord command registration failed:', e.message); }
+    });
+    discordClient.on('interactionCreate', async (interaction) => {
+      if (!interaction.isChatInputCommand() || interaction.commandName !== 'connect') return;
+      await interaction.deferReply({ ephemeral: true });
+      const code = interaction.options.getString('code', true).trim().toUpperCase();
+      try {
+        const client = createSiteClient({});
+        const res = await client.discordLink(code, interaction.user.id, interaction.user.username);
+        const member = interaction.member;
+        if (member && member.roles) {
+          const verified = interaction.guild.roles.cache.find((r) => r.name === 'Verified');
+          if (verified) await member.roles.add(verified).catch(() => {});
+          const apoth = interaction.guild.roles.cache.find((r) => r.name === 'Apothecary Access');
+          if (apoth) {
+            if (res && res.apothecary_entitled) await member.roles.add(apoth).catch(() => {});
+            else await member.roles.remove(apoth).catch(() => {});
+          }
+        }
+        await interaction.editReply('Connected. Your Verified role is on — member channels are unlocked.' +
+          (res && res.apothecary_entitled ? ' Apothecary Access is on too.' : ''));
+      } catch (e) {
+        const msg = e.status === 404 ? 'That code did not match an account. Get a fresh code from your account page at habibilabs.net and try again.'
+          : e.status === 409 ? 'This Discord account is already linked to a different Habibi Labs account. Disconnect it there first, or contact support.'
+          : 'Connect failed just now. Try again in a minute.';
+        console.error('[habibi] Discord /connect failed:', e.message);
+        await interaction.editReply(msg);
+      }
+    });
     discordClient.on('error', (e) => console.error('[habibi] Discord error:', e.message));
     discordClient.login(DISCORD_TOKEN).catch((e) => {
       console.error('[habibi] Discord login failed:', e.message); discordClient = null;
@@ -144,6 +183,28 @@ async function mirrorToDiscord(a) {
     const ch = await discordClient.channels.fetch(channelId);
     if (ch) await ch.send(discordText(a));
   } catch (e) { console.error('[habibi] Discord mirror failed:', e.message); }
+}
+
+async function discordRoleSync(ev) {
+  if (!discordClient || !discordClient.isReady()) return;
+  let detail = {};
+  try { detail = JSON.parse(ev.detail || '{}'); } catch (e) { /* keep empty */ }
+  const userId = String(ev.discord_user_id || detail.discord_user_id || '');
+  if (!userId) return;
+  try {
+    const guild = await discordClient.guilds.fetch(DISCORD_GUILD_ID);
+    const member = await guild.members.fetch(userId).catch(() => null);
+    if (!member) return;
+    const verified = guild.roles.cache.find((r) => r.name === 'Verified');
+    const apoth = guild.roles.cache.find((r) => r.name === 'Apothecary Access');
+    if (ev.kind === 'discord_unlinked') {
+      if (verified) await member.roles.remove(verified).catch(() => {});
+      if (apoth) await member.roles.remove(apoth).catch(() => {});
+    } else if (ev.kind === 'discord_sync' && apoth) {
+      if (detail.apothecary_entitled) await member.roles.add(apoth).catch(() => {});
+      else await member.roles.remove(apoth).catch(() => {});
+    }
+  } catch (e) { console.error('[habibi] Discord role sync failed:', e.message); }
 }
 
 const SITE_ENABLED = !!(BOT_API_KEY && SITE_ALERTS_CHAT_ID);
@@ -811,6 +872,9 @@ function createSiteClient(opts) {
       code, tg_user_id: tgUserId, tg_username: tgUsername || '', group_member: groupMember === true,
     }),
     ordersFor: (tgUserId) => call('GET', '/api/bot/orders?tg_user_id=' + encodeURIComponent(tgUserId)),
+    discordLink: (code, discordUserId, discordUsername) => call('POST', '/api/bot/discord/link', {
+      code, discord_user_id: discordUserId, discord_username: discordUsername || '',
+    }),
   };
 }
 
@@ -1324,6 +1388,10 @@ function startBot() {
       const coaBurst = freshAll.filter((ev) => ev.kind === 'coa_added');
       let cannonLoaded = false;
       for (const ev of freshAll) {
+        if (ev.kind === 'discord_sync' || ev.kind === 'discord_unlinked') {
+          await discordRoleSync(ev);
+          continue;
+        }
         if (STOCK_KINDS.has(ev.kind)) {
           const s5 = loadStore();
           const q = s5.stockQueue || { lines: [] };
