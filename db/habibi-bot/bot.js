@@ -749,9 +749,20 @@ function stockWarehouse(ev) {
   try { d = JSON.parse(ev.detail || '{}'); } catch (e) { d = {}; }
   return d.warehouse || ev.warehouse || 'usa';
 }
+const APOTHECARY_SECTIONS = new Set(['pharma', 'oils', 'usa-aminos']);
+function stockSection(ev) {
+  let d = {};
+  try { d = JSON.parse(ev.detail || '{}'); } catch (e) { d = {}; }
+  return String(d.section || '').toLowerCase();
+}
 function stockTopicId(ev, memberTopics) {
   const m = memberTopics || MEMBER_TOPICS;
+  if (APOTHECARY_SECTIONS.has(stockSection(ev))) return m.store;
   return stockWarehouse(ev) === 'china' && m.china ? m.china : m.announce;
+}
+function stockDiscordChannelId(ev) {
+  return APOTHECARY_SECTIONS.has(stockSection(ev))
+    ? DISCORD_CHANNELS.apothecary : DISCORD_CHANNELS.newInStock;
 }
 
 function planSiteEventActions(ev, liveDms, topics, memberTopics) {
@@ -1387,12 +1398,15 @@ function startBot() {
     const byTopic = {};
     for (const l of q.lines) {
       const item = typeof l === 'string' ? { topicId: MEMBER_TOPICS.announce, text: l } : l;
-      (byTopic[item.topicId] = byTopic[item.topicId] || []).push(item.text);
+      const key = item.topicId + '|' + (item.discordChannelId || DISCORD_CHANNELS.newInStock);
+      (byTopic[key] = byTopic[key] || { topicId: item.topicId,
+        discordChannelId: item.discordChannelId || DISCORD_CHANNELS.newInStock,
+        texts: [] }).texts.push(item.text);
     }
-    for (const topicId of Object.keys(byTopic)) {
-      await executeSiteActions([{ to: 'member', topicId,
-        discordChannelId: DISCORD_CHANNELS.newInStock,
-        text: byTopic[topicId].join('\n'), button: null }]);
+    for (const g of Object.values(byTopic)) {
+      await executeSiteActions([{ to: 'member', topicId: g.topicId,
+        discordChannelId: g.discordChannelId,
+        text: g.texts.join('\n'), button: null }]);
     }
   }
 
@@ -1442,7 +1456,7 @@ function startBot() {
         if (STOCK_KINDS.has(ev.kind)) {
           const s5 = loadStore();
           const q = s5.stockQueue || { lines: [] };
-          q.lines.push({ topicId: stockTopicId(ev), text: formatStockLine(ev) });
+          q.lines.push({ topicId: stockTopicId(ev), discordChannelId: stockDiscordChannelId(ev), text: formatStockLine(ev) });
           q.dueAt = Date.now() + APOTHECARY_BATCH_MS;
           s5.stockQueue = q;
           saveStore(s5);
