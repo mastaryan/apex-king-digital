@@ -83,6 +83,69 @@ const MEMBER_TOPICS = {
   announce: MEMBER_ANNOUNCE_TOPIC_ID,
   china: MEMBER_CHINA_TOPIC_ID,
 };
+// Discord mirror (Dec 18): same site events, second delivery
+// target. Channel IDs default to the Habibi Labs server build.
+const DISCORD_TOKEN = (process.env.HABIBI_DISCORD_TOKEN || '').trim();
+const DISCORD_CHANNELS = {
+  usaWarehouse: (process.env.HABIBI_DISCORD_USA_CHANNEL_ID || '1583678829178650694').trim(),
+  chinaWarehouse: (process.env.HABIBI_DISCORD_CHINA_CHANNEL_ID || '1583689308332761259').trim(),
+  coa: (process.env.HABIBI_DISCORD_COA_CHANNEL_ID || '1583678992907767898').trim(),
+  groupBuys: (process.env.HABIBI_DISCORD_GB_CHANNEL_ID || '1583679153650012310').trim(),
+  newInStock: (process.env.HABIBI_DISCORD_STORE_CHANNEL_ID || '1583679305668366386').trim(),
+  apothecary: (process.env.HABIBI_DISCORD_APOTHECARY_CHANNEL_ID || '1583679779561799812').trim(),
+  staffOrders: (process.env.HABIBI_DISCORD_STAFF_ORDERS_CHANNEL_ID || '1583680978205933639').trim(),
+  staffSupport: (process.env.HABIBI_DISCORD_STAFF_SUPPORT_CHANNEL_ID || '1583681140437418014').trim(),
+};
+function discordChannelForAction(a) {
+  if (!a) return null;
+  if (a.to === 'room') {
+    return String(a.topicId) === String(SITE_TOPICS.support)
+      ? DISCORD_CHANNELS.staffSupport : DISCORD_CHANNELS.staffOrders;
+  }
+  if (a.to === 'member') {
+    const t = String(a.topicId);
+    if (t === String(MEMBER_TOPICS.coa)) return DISCORD_CHANNELS.coa;
+    if (t === String(MEMBER_TOPICS.groupBuy)) return DISCORD_CHANNELS.groupBuys;
+    if (t === String(MEMBER_TOPICS.china) && MEMBER_TOPICS.china) return DISCORD_CHANNELS.chinaWarehouse;
+    if (t === String(MEMBER_TOPICS.store)) {
+      return String(a.text || '').startsWith('New in the Apothecary')
+        ? DISCORD_CHANNELS.apothecary : DISCORD_CHANNELS.newInStock;
+    }
+    return DISCORD_CHANNELS.usaWarehouse;
+  }
+  return null;
+}
+function discordText(a) {
+  let text = String(a.text || '')
+    .replace(/<a href="([^"]+)">([^<]+)<\/a>/g, '[$2]($1)')
+    .replace(/<\/?b>/g, '**').replace(/<\/?i>/g, '*')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  if (a.button && a.button.url) text += '\n[' + a.button.text + '](' + a.button.url + ')';
+  return text.slice(0, 1900);
+}
+let discordClient = null;
+function startDiscordMirror() {
+  if (!DISCORD_TOKEN || discordClient) return;
+  try {
+    const { Client, GatewayIntentBits } = require('discord.js');
+    discordClient = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers] });
+    discordClient.once('ready', () => console.error('[habibi] Discord mirror online as ' + discordClient.user.tag));
+    discordClient.on('error', (e) => console.error('[habibi] Discord error:', e.message));
+    discordClient.login(DISCORD_TOKEN).catch((e) => {
+      console.error('[habibi] Discord login failed:', e.message); discordClient = null;
+    });
+  } catch (e) { console.error('[habibi] Discord mirror unavailable:', e.message); }
+}
+async function mirrorToDiscord(a) {
+  const channelId = discordChannelForAction(a);
+  if (!channelId || !discordClient || !discordClient.isReady()) return;
+  try {
+    const ch = await discordClient.channels.fetch(channelId);
+    if (ch) await ch.send(discordText(a));
+  } catch (e) { console.error('[habibi] Discord mirror failed:', e.message); }
+}
+
 const SITE_ENABLED = !!(BOT_API_KEY && SITE_ALERTS_CHAT_ID);
 const SITE_POLL_MS = parseInt(process.env.HABIBI_SITE_POLL_MS || '30000', 10) || 30000;
 
@@ -882,7 +945,7 @@ module.exports = {
   eventRefId, supportTicketId, supportTopic, siteTicketUrl, siteCoaUrl, siteEventTopicId,
   gbStatusAllowed,
   formatSiteEventAlert, formatMemberAnnouncement, siteBuyerDmText, planSiteEventActions, advanceSiteCursor,
-  cannonText, cannonButton, formatApothecaryBatch, APOTHECARY_BATCH_MS, formatStockLine, STOCK_KINDS, stockTopicId, volleyChunks, CANNON_BREATHERS,
+  cannonText, cannonButton, formatApothecaryBatch, APOTHECARY_BATCH_MS, formatStockLine, STOCK_KINDS, stockTopicId, discordChannelForAction, discordText, DISCORD_CHANNELS, volleyChunks, CANNON_BREATHERS,
   isStaleEvent, shouldStandDown,
   createSiteClient, SITE_LINK_LINE, WELCOME,
   startPayloadAction, linkCommandAction, isGroupMember, checkGroupMembership,
@@ -909,6 +972,7 @@ function main() {
   } else {
     console.error('[habibi] LIVE_DMS off — buyer DMs are rerouted to ops.');
   }
+  startDiscordMirror();
   startBot();
 }
 
@@ -1071,6 +1135,7 @@ function startBot() {
           }
           const chatId = a.to === 'member' ? SITE_GROUP_ID : SITE_ALERTS_CHAT_ID;
           await bot.sendMessage(chatId, a.text, opts);
+          await mirrorToDiscord(a);
         } catch (e) { console.error('[habibi] site room alert failed:', e.message); }
       } else if (a.to === 'buyer') {
         try {
