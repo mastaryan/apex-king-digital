@@ -1266,6 +1266,40 @@ function mountMrtvProvision(app, authRequired) {
     } catch (e) { res.json({ ok: false, error: String(e.message || e).slice(0, 200) }); }
   });
 
+  // INVOICE LOOKUP (Ryan 2026-12-19): the MR TV 2 app's Renew screen POSTs the
+  // customer's own login {username, password} to the invoiceUrl in
+  // mrtv2-pay.json and shows the returned payment code big with tap-to-copy,
+  // so the Cash App note carries only the MR-#### code. Public route (the app
+  // has no dashboard token); the username+password match against a stored
+  // line IS the auth. No match -> 404 and the app quietly falls back to
+  // MR-<username>. Passwords are never logged. Simple per-IP rate limit.
+  const invoiceHits = new Map();
+  app.post("/api/mrtv/invoice-lookup", async (req, res) => {
+    try {
+      const now = Date.now();
+      const ip = String(req.ip || req.socket?.remoteAddress || "unknown");
+      const hits = (invoiceHits.get(ip) || []).filter((t) => now - t < 60000);
+      if (hits.length >= 30) return res.status(429).json({ error: "too many requests" });
+      hits.push(now);
+      invoiceHits.set(ip, hits);
+      if (invoiceHits.size > 5000) invoiceHits.clear();
+      const b = req.body || {};
+      const u = cleanStr(b.username, 64), p = cleanStr(b.password, 64);
+      if (!u || !p) return res.status(400).json({ error: "username and password required" });
+      if (needPg(req, res)) return;
+      const { rows } = await getPool().query(
+        "SELECT order_code FROM mrtv_customers WHERE order_code IS NOT NULL " +
+        "AND lines IS NOT NULL AND jsonb_typeof(lines) = 'array' " +
+        "AND EXISTS (SELECT 1 FROM jsonb_array_elements(lines) AS l " +
+        "WHERE l->>'username' = $1 AND l->>'password' = $2) LIMIT 1",
+        [u, p]);
+      if (!rows.length) return res.status(404).json({ error: "not found" });
+      res.json({ code: rows[0].order_code });
+    } catch (e) {
+      res.status(500).json({ error: "lookup failed" });
+    }
+  });
+
   // WEBSITE-ORDER WEBHOOK (Ryan 2026-11-04): Netlify fires this when a customer
   // submits the watchmrtv.com order form (mrtv-order). It creates a PENDING
   // customer row for Ryan to review — nothing is provisioned, nothing is
