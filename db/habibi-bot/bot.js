@@ -75,11 +75,13 @@ const MEMBER_COA_TOPIC_ID = (process.env.HABIBI_MEMBER_COA_TOPIC_ID || '5').trim
 const MEMBER_GB_TOPIC_ID = (process.env.HABIBI_MEMBER_GB_TOPIC_ID || '9700').trim();
 const MEMBER_STORE_TOPIC_ID = (process.env.HABIBI_MEMBER_STORE_TOPIC_ID || '2797').trim();
 const MEMBER_ANNOUNCE_TOPIC_ID = (process.env.HABIBI_MEMBER_ANNOUNCE_TOPIC_ID || '2').trim();
+const MEMBER_CHINA_TOPIC_ID = (process.env.HABIBI_MEMBER_CHINA_TOPIC_ID || '').trim();
 const MEMBER_TOPICS = {
   coa: MEMBER_COA_TOPIC_ID,
   groupBuy: MEMBER_GB_TOPIC_ID,
   store: MEMBER_STORE_TOPIC_ID,
   announce: MEMBER_ANNOUNCE_TOPIC_ID,
+  china: MEMBER_CHINA_TOPIC_ID,
 };
 const SITE_ENABLED = !!(BOT_API_KEY && SITE_ALERTS_CHAT_ID);
 const SITE_POLL_MS = parseInt(process.env.HABIBI_SITE_POLL_MS || '30000', 10) || 30000;
@@ -574,6 +576,18 @@ function formatStockLine(ev) {
   return 'Back in stock: ' + item + '.';
 }
 
+// Stock routing (Ryan Dec 18): USA -> USA Warehouse Updates,
+// China -> China topic (falls back to announce topic until set).
+function stockWarehouse(ev) {
+  let d = {};
+  try { d = JSON.parse(ev.detail || '{}'); } catch (e) { d = {}; }
+  return d.warehouse || ev.warehouse || 'usa';
+}
+function stockTopicId(ev, memberTopics) {
+  const m = memberTopics || MEMBER_TOPICS;
+  return stockWarehouse(ev) === 'china' && m.china ? m.china : m.announce;
+}
+
 function planSiteEventActions(ev, liveDms, topics, memberTopics) {
   if (!ev || !ev.kind) return [];
   const t = topics || SITE_TOPICS;
@@ -606,7 +620,7 @@ function planSiteEventActions(ev, liveDms, topics, memberTopics) {
     return actions;
   }
   if (STOCK_KINDS.has(ev.kind)) {
-    actions.push({ to: 'member', topicId: m.announce, text: formatMemberAnnouncement(ev), button: null });
+    actions.push({ to: 'member', topicId: stockTopicId(ev, m), text: formatMemberAnnouncement(ev), button: null });
     return actions;
   }
   if (ev.kind === 'support_created' || ev.kind === 'support_customer_reply' || ev.kind === 'support_closed') {
@@ -868,7 +882,7 @@ module.exports = {
   eventRefId, supportTicketId, supportTopic, siteTicketUrl, siteCoaUrl, siteEventTopicId,
   gbStatusAllowed,
   formatSiteEventAlert, formatMemberAnnouncement, siteBuyerDmText, planSiteEventActions, advanceSiteCursor,
-  cannonText, cannonButton, formatApothecaryBatch, APOTHECARY_BATCH_MS, formatStockLine, STOCK_KINDS, volleyChunks, CANNON_BREATHERS,
+  cannonText, cannonButton, formatApothecaryBatch, APOTHECARY_BATCH_MS, formatStockLine, STOCK_KINDS, stockTopicId, volleyChunks, CANNON_BREATHERS,
   isStaleEvent, shouldStandDown,
   createSiteClient, SITE_LINK_LINE, WELCOME,
   startPayloadAction, linkCommandAction, isGroupMember, checkGroupMembership,
@@ -1195,8 +1209,15 @@ function startBot() {
     if (!q || !q.lines || !q.lines.length || Date.now() < (q.dueAt || 0)) return;
     store.stockQueue = { lines: [] };
     saveStore(store);
-    await executeSiteActions([{ to: 'member', topicId: MEMBER_TOPICS.announce,
-      text: q.lines.join('\n'), button: null }]);
+    const byTopic = {};
+    for (const l of q.lines) {
+      const item = typeof l === 'string' ? { topicId: MEMBER_TOPICS.announce, text: l } : l;
+      (byTopic[item.topicId] = byTopic[item.topicId] || []).push(item.text);
+    }
+    for (const topicId of Object.keys(byTopic)) {
+      await executeSiteActions([{ to: 'member', topicId,
+        text: byTopic[topicId].join('\n'), button: null }]);
+    }
   }
 
   async function pollSiteOnce() {
@@ -1241,7 +1262,7 @@ function startBot() {
         if (STOCK_KINDS.has(ev.kind)) {
           const s5 = loadStore();
           const q = s5.stockQueue || { lines: [] };
-          q.lines.push(formatStockLine(ev));
+          q.lines.push({ topicId: stockTopicId(ev), text: formatStockLine(ev) });
           q.dueAt = Date.now() + APOTHECARY_BATCH_MS;
           s5.stockQueue = q;
           saveStore(s5);
