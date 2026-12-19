@@ -1674,6 +1674,18 @@ function startBot() {
     rememberBuyer(msg);
     const text = (msg.text || '').trim();
     if (!text) return;
+    // Launch phishing (Dec 19): fake "chat is moving" + Launch
+    // mini-app posts, homoglyphs normalized before matching.
+    if (!isPrivate(msg)) {
+      const norm = text.toLowerCase().replace(/[аеоірсху]/g,
+        (c) => ({ 'а': 'a', 'е': 'e', 'о': 'o', 'і': 'i', 'р': 'p', 'с': 'c', 'х': 'x', 'у': 'y' }[c] || c));
+      if (/chat.*is moving/.test(norm) && /launch/.test(norm)) {
+        bot.deleteMessage(msg.chat.id, msg.message_id).catch(() => {});
+        opsAlert('Deleted Launch phishing post from @' +
+          (msg.from.username || msg.from.id) + ' in main group.').catch(() => {});
+        return;
+      }
+    }
 
     if (text.startsWith('/')) {
       const parts = text.split(/\s+/);
