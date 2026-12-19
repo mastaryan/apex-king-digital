@@ -979,7 +979,9 @@ async function ezGet(pathname) {
 
 // Orders paginate by page: {data, pagination:{total, page,
 // per_page:20, has_more}}. Fetch every page.
-async function ezAllOrders(formId) {
+async function ezAllOrders(formId) { return []; // EZFormz retired Dec 19, 2026 (Ryan: dead)
+  // eslint-disable-next-line no-unreachable
+  if (false) {
   const all = [];
   let page = 1;
   for (;;) {
@@ -991,6 +993,7 @@ async function ezAllOrders(formId) {
     page += 1;
   }
   return all;
+  }
 }
 
 // Link-code group safety (GLP link-fix pattern, checked here
@@ -1573,11 +1576,10 @@ function startBot() {
       tail = (tail ? tail + '\n' : '') +
         'Group buy lookup is unavailable right now — site orders above are current.';
     }
-    if (groups.length) return sendTrackResults(msg, groups, tail, true);
+    if (groups.length) return sendTrackResults(msg, groups, tail, false);
     if (gbDown) return reply(msg, 'Could not reach the group buy order system just now — try again in a minute.' +
       (tail ? '\n\n' + tail : ''));
-    setSession(msg.chat.id, { flow: 'track_email' });
-    return reply(msg, 'I could not match your Telegram username to an order. What email did you order with? Reply here and I will look it up — or /cancel.' +
+    return reply(msg, 'No site orders found for your linked account.' +
       (tail ? '\n\n' + tail : ''));
   }
 
