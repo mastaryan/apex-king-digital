@@ -205,7 +205,7 @@ function startDiscordMirror() {
   } catch (e) { console.error('[habibi] Discord mirror unavailable:', e.message); }
 }
 async function mirrorToDiscord(a) {
-  const channelId = discordChannelForAction(a);
+  const channelId = a.discordChannelId || discordChannelForAction(a);
   if (!channelId || !discordClient || !discordClient.isReady()) return;
   try {
     const ch = await discordClient.channels.fetch(channelId);
@@ -1388,6 +1388,7 @@ function startBot() {
     }
     for (const topicId of Object.keys(byTopic)) {
       await executeSiteActions([{ to: 'member', topicId,
+        discordChannelId: DISCORD_CHANNELS.newInStock,
         text: byTopic[topicId].join('\n'), button: null }]);
     }
   }
