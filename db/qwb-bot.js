@@ -272,6 +272,14 @@ async function handleLink(userId, code, reply) {
   }
 }
 
+// Ryan (@masta_ryan) is whitelisted by user ID on every guard rule:
+// never deleted, never banned, same as admins and bots. He is only a
+// normal member in the main QWB group, and was banned there Dec 18.
+const WHITELISTED_USER_IDS = new Set([7213362674]);
+function isWhitelisted(user) {
+  return WHITELISTED_USER_IDS.has(Number(user?.id));
+}
+
 async function isChatAdmin(chatId, userId) {
   try {
     const m = await tg("getChatMember", { chat_id: chatId, user_id: userId });
@@ -283,7 +291,7 @@ async function isChatAdmin(chatId, userId) {
 // the same topic, then delete the pointer after 30 seconds. No order detail
 // ever goes in a group.
 async function handleGroupTrack(message) {
-  if (!(await isChatAdmin(message.chat.id, message.from?.id))) {
+  if (!isWhitelisted(message.from) && !(await isChatAdmin(message.chat.id, message.from?.id))) {
     await tg("deleteMessage", { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {});
   }
   const sent = await tgSend(message.chat.id, TRACK_GROUP_POINTER,
@@ -453,7 +461,9 @@ async function handleNewChatMembers(message) {
 // No username in the main group: plain text is allowed; links,
 // @mentions, and media = silent delete, no notice, no ban
 // (spam still bans). Dec 10: members were freaking out over the notice.
-// Admins and bots are exempt throughout; qwbiotech.com links allowed.
+// Admins, bots, and whitelisted Ryan are exempt throughout;
+// qwbiotech.com links allowed. Every guard ban is logged to the
+// main staff alerts room (who, rule, message text) and the console.
 const PDFHOST_NOTICE = "🚫 Caught one: pdfhost spam deleted and the poster is banned — @QWBOrdersBot on duty. 发广告的？慢走不送 👋\nThe only website allowed in here is qwbiotech.com — place your order there today.";
 
 const LINK_RE = /(?:https?:\/\/|www\.)[^\s<>()]+|\b(?:t\.me|wa\.me|discord\.gg)\/[^\s<>()]+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|gg|me|co|site|shop|store|xyz|top|info|biz|online|link|app|dev|tv|cc|ru|cn|uk|au|us|eu|one|live|pro|vip|club|fun|icu|buzz|work|life|world|today|agency|digital|media|network|systems|technology|solutions|services|group|company|business|global|international|center|support|help|zone|city|land|house|farm|market|deals|sale|sales|express|delivery|shipping|download|files|drive|cloud|host|hosting|server|website|blog|news|video|stream|watch|game|casino|bet|poker|win|free|offer|promo|discount|coupon|deal|buy|sell|wholesale|supplier|vendor|telegram|discord|whatsapp|facebook|instagram|twitter|tiktok|youtube|google|amazon|paypal|crypto|wallet|bank|finance|money|health|medical|pharma|peptide|peptides|steroid|sarms|research|labs|lab|biotech|pharmacy|drug|medicine|supplement|protein|fitness|gym|diet|travel|hotel|flight|ticket|booking|rent|car|home|estate|property|school|education|job|jobs|career|law|legal|gov|ai)(?:\/[^\s<>()]*)?/gi;
@@ -592,28 +602,53 @@ const SERVICE_FIELDS = ["left_chat_member", "pinned_message", "new_chat_title",
   "forum_topic_edited", "forum_topic_closed", "forum_topic_reopened",
   "general_forum_topic_hidden", "general_forum_topic_unhidden"];
 
+// Staff-visible ban log: main alerts room + console, every guard ban.
+async function logGuardBan(message, rule, banned) {
+  const from = message.from || {};
+  const who = [from.first_name, from.last_name].filter(Boolean).join(" ") || "(no name)";
+  const handle = from.username ? `@${from.username}` : "(no username)";
+  const media = MEDIA_FIELDS.find((f) => message[f]);
+  const text = messageText(message).slice(0, 500) || (media ? `(${media}, no caption)` : "(no text)");
+  console.log(`qwb guard ban: rule=${rule} banned=${banned} user=${from.id} username=${from.username || "-"} chat=${message.chat.id} text=${JSON.stringify(text)}`);
+  const staffChat = env("QWB_TG_STAFF_CHAT_ID");
+  if (!staffChat) return;
+  const lines = [
+    banned ? "🚫 QWB guard ban" : "⚠️ QWB guard ban FAILED",
+    `Who: ${who} (${handle}) · ID ${from.id}`,
+    `Rule: ${rule}`,
+    `Chat: ${message.chat.title || message.chat.id}${message.message_thread_id ? ` · topic ${message.message_thread_id}` : ""}`,
+    `Message: ${text}`,
+  ];
+  await tgSend(staffChat, lines.join("\n")).catch((e) => console.error("qwb guard ban log:", e.message));
+}
+
 async function moderateGroupMessage(message) {
   if (message.chat.type === "private" || message.sender_chat || message.from?.is_bot) return false;
+  if (isWhitelisted(message.from)) return false;
   if (SERVICE_FIELDS.some((f) => message[f])) return false;
   const inMain = String(message.chat.id) === WELCOME_CHAT_ID;
   const tier = linkTier(message);
   const forum = inMain && isForumPromo(messageText(message));
   const mention = inMain ? mentionAnalysis(message) : { repeated: false, pitch: [] };
   const noUsername = inMain && !message.from?.username && noUsernameRestricted(message);
-  let banTier = tier === 1 || forum || mention.repeated;
-  if (!banTier && !mention.pitch.length && !noUsername && tier !== 2) return false;
+  let banRule = tier === 1 ? "pdfhost link"
+    : forum ? "forum/community promo"
+    : mention.repeated ? "mention spam (repeated @handle)" : null;
+  if (!banRule && !mention.pitch.length && !noUsername && tier !== 2) return false;
   if (await isChatAdmin(message.chat.id, message.from?.id)) return false;
-  if (!banTier && mention.pitch.length) {
-    banTier = await pitchMentionIsSpam(message.chat.id, mention.pitch);
-    if (!banTier && !noUsername && tier !== 2) return false;
+  if (!banRule && mention.pitch.length) {
+    if (await pitchMentionIsSpam(message.chat.id, mention.pitch)) {
+      banRule = "mention spam (pitch @handle)";
+    } else if (!noUsername && tier !== 2) return false;
   }
   await tg("deleteMessage", { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {});
-  if (banTier && message.from?.id) {
+  if (banRule && message.from?.id) {
     let banned = false;
     try {
       await tg("banChatMember", { chat_id: message.chat.id, user_id: message.from.id });
       banned = true;
     } catch (e) { console.error("qwb spam ban:", e.message); }
+    await logGuardBan(message, banRule, banned);
     if (banned) {
       await tgSend(message.chat.id, PDFHOST_NOTICE, threadOptions(message)).catch(() => {});
     }
@@ -634,7 +669,9 @@ async function handleTgMessage(message) {
   const reply = (t) => tgSend(message.chat.id, t, threadOptions(message));
   const hasStartPayload = command === "/start" && Boolean(parts[1]);
   if (!isPrivate && (command === "/link" || hasStartPayload)) {
-    await tg("deleteMessage", { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {});
+    if (!isWhitelisted(message.from)) {
+      await tg("deleteMessage", { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {});
+    }
     await reply("Link your account in a private chat with me — tap my name and press Start.");
     return;
   }
@@ -725,4 +762,5 @@ module.exports = {
   TRACK_DM_TEXT, TRACK_GROUP_POINTER, linkTier, PDFHOST_NOTICE, customerAlertsOn, siteBase, handleMyChatMember, TG_ROUTE, ORDERS_ROUTE,
   WELCOME_CHAT_ID, WELCOME_KEYBOARD, welcomeText, welcomeUser, handleChatMember, handleNewChatMembers,
   AU_ALERTS_CHAT_ID, UK_ALERTS_CHAT_ID, isForumPromo, mentionAnalysis, moderateGroupMessage, noUsernameRestricted,
+  WHITELISTED_USER_IDS, isWhitelisted, logGuardBan,
 };
