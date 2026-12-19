@@ -135,16 +135,44 @@ function startDiscordMirror() {
       console.error('[habibi] Discord mirror online as ' + discordClient.user.tag);
       try {
         const guild = await discordClient.guilds.fetch(DISCORD_GUILD_ID);
-        await guild.commands.set([{
-          name: 'connect',
-          description: 'Connect your Habibi Labs website account',
-          options: [{ name: 'code', description: 'Code from your account page at habibilabs.net', type: 3, required: true }],
-        }]);
+        await guild.commands.set([
+          { name: 'connect', description: 'Connect your Habibi Labs website account',
+            options: [{ name: 'code', description: 'Code from your account page at habibilabs.net', type: 3, required: true }] },
+          { name: 'track', description: 'Your orders + tracking (private)' },
+          { name: 'orders', description: 'Your website orders (private)' },
+          { name: 'help', description: 'What this bot does' },
+        ]);
         console.error('[habibi] Discord /connect registered in guild ' + DISCORD_GUILD_ID);
       } catch (e) { console.error('[habibi] Discord command registration failed:', e.message); }
     });
     discordClient.on('interactionCreate', async (interaction) => {
-      if (!interaction.isChatInputCommand() || interaction.commandName !== 'connect') return;
+      if (!interaction.isChatInputCommand()) return;
+      if (interaction.commandName === 'help') {
+        await interaction.reply({ ephemeral: true, content:
+          'Habibi Labs bot\n/connect code — link your habibilabs.net account\n/track — your orders + tracking\n/orders — your website orders\nSupport tickets: https://habibilabs.net/account.html#acctSupport' });
+        return;
+      }
+      if (interaction.commandName === 'track' || interaction.commandName === 'orders') {
+        await interaction.deferReply({ ephemeral: true });
+        try {
+          const res = await createSiteClient({}).ordersForDiscord(interaction.user.id);
+          if (!res || !res.linked) {
+            await interaction.editReply('No Habibi Labs account is linked to this Discord yet. Run /connect with the code from your account page at habibilabs.net.');
+            return;
+          }
+          const orders = Array.isArray(res.orders) ? res.orders : [];
+          if (!orders.length) { await interaction.editReply('No website orders on your account yet.'); return; }
+          await interaction.editReply(orders.slice(0, 10).map((o) =>
+            '**' + o.code + '** — ' + o.status +
+            (o.tracking_number ? '\nTracking: ' + o.tracking_number + (o.carrier ? ' (' + o.carrier + ')' : '') : '')
+          ).join('\n\n').slice(0, 1900));
+        } catch (e) {
+          console.error('[habibi] Discord /track failed:', e.message);
+          await interaction.editReply('Order lookup failed just now. Try again in a minute, or check your account at habibilabs.net.');
+        }
+        return;
+      }
+      if (interaction.commandName !== 'connect') return;
       await interaction.deferReply({ ephemeral: true });
       const code = interaction.options.getString('code', true).trim().toUpperCase();
       try {
@@ -181,7 +209,21 @@ async function mirrorToDiscord(a) {
   if (!channelId || !discordClient || !discordClient.isReady()) return;
   try {
     const ch = await discordClient.channels.fetch(channelId);
-    if (ch) await ch.send(discordText(a));
+    if (!ch) return;
+    const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
+    const embed = new EmbedBuilder().setColor(0xC9A227)
+      .setDescription(discordText(Object.assign({}, a, { button: null })).slice(0, 4000));
+    const payload = { embeds: [embed] };
+    if (a.button && a.button.url) {
+      payload.components = [new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setLabel(String(a.button.text).slice(0, 80))
+          .setStyle(ButtonStyle.Link).setURL(a.button.url))];
+    }
+    const sent = await ch.send(payload);
+    if (channelId === DISCORD_CHANNELS.staffSupport && sent.startThread) {
+      const name = (String(a.text || '').match(/ticket #?(\S+)/i) || [])[1];
+      await sent.startThread({ name: ('Support ticket ' + (name || '')).trim().slice(0, 90) }).catch(() => {});
+    }
   } catch (e) { console.error('[habibi] Discord mirror failed:', e.message); }
 }
 
@@ -872,6 +914,7 @@ function createSiteClient(opts) {
       code, tg_user_id: tgUserId, tg_username: tgUsername || '', group_member: groupMember === true,
     }),
     ordersFor: (tgUserId) => call('GET', '/api/bot/orders?tg_user_id=' + encodeURIComponent(tgUserId)),
+    ordersForDiscord: (discordUserId) => call('GET', '/api/bot/orders?discord_user_id=' + encodeURIComponent(discordUserId)),
     discordLink: (code, discordUserId, discordUsername) => call('POST', '/api/bot/discord/link', {
       code, discord_user_id: discordUserId, discord_username: discordUsername || '',
     }),
