@@ -130,7 +130,7 @@ function startDiscordMirror() {
   if (!DISCORD_TOKEN || discordClient) return;
   try {
     const { Client, GatewayIntentBits } = require('discord.js');
-    discordClient = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers] });
+    discordClient = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers, GatewayIntentBits.GuildMessageReactions], partials: ['MESSAGE', 'REACTION', 'USER'] });
     discordClient.once('ready', async () => {
       console.error('[habibi] Discord mirror online as ' + discordClient.user.tag);
       try {
@@ -198,6 +198,25 @@ function startDiscordMirror() {
         await interaction.editReply(msg);
       }
     });
+    const PING_ROLES = { '📦': 'Stock Alerts Ping', '🛒': 'Group Buys Ping' };
+    async function pingRoleToggle(reaction, user, add) {
+      try {
+        if (user.bot) return;
+        const roleName = PING_ROLES[reaction.emoji.name];
+        if (!roleName) return;
+        if (reaction.partial) await reaction.fetch();
+        const msg = reaction.message;
+        if (msg.partial) await msg.fetch();
+        if (!String(msg.content || '').startsWith('Tap to get pinged')) return;
+        const member = await msg.guild.members.fetch(user.id).catch(() => null);
+        const role = msg.guild.roles.cache.find((r) => r.name === roleName);
+        if (!member || !role) return;
+        if (add) await member.roles.add(role).catch(() => {});
+        else await member.roles.remove(role).catch(() => {});
+      } catch (e) { console.error('[habibi] ping role failed:', e.message); }
+    }
+    discordClient.on('messageReactionAdd', (r, u) => pingRoleToggle(r, u, true));
+    discordClient.on('messageReactionRemove', (r, u) => pingRoleToggle(r, u, false));
     discordClient.on('error', (e) => console.error('[habibi] Discord error:', e.message));
     discordClient.login(DISCORD_TOKEN).catch((e) => {
       console.error('[habibi] Discord login failed:', e.message); discordClient = null;
@@ -214,6 +233,12 @@ async function mirrorToDiscord(a) {
     const embed = new EmbedBuilder().setColor(0xC9A227)
       .setDescription(discordText(Object.assign({}, a, { button: null })).slice(0, 4000));
     const payload = { embeds: [embed] };
+    const pingRole = channelId === DISCORD_CHANNELS.newInStock ? 'Stock Alerts Ping'
+      : channelId === DISCORD_CHANNELS.groupBuys ? 'Group Buys Ping' : null;
+    if (pingRole && ch.guild) {
+      const role = ch.guild.roles.cache.find((r) => r.name === pingRole);
+      if (role) payload.content = '<@&' + role.id + '>';
+    }
     if (a.button && a.button.url) {
       payload.components = [new ActionRowBuilder().addComponents(
         new ButtonBuilder().setLabel(String(a.button.text).slice(0, 80))
