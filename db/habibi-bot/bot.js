@@ -74,10 +74,12 @@ const SITE_TOPICS = {
 const MEMBER_COA_TOPIC_ID = (process.env.HABIBI_MEMBER_COA_TOPIC_ID || '5').trim();
 const MEMBER_GB_TOPIC_ID = (process.env.HABIBI_MEMBER_GB_TOPIC_ID || '9700').trim();
 const MEMBER_STORE_TOPIC_ID = (process.env.HABIBI_MEMBER_STORE_TOPIC_ID || '2797').trim();
+const MEMBER_ANNOUNCE_TOPIC_ID = (process.env.HABIBI_MEMBER_ANNOUNCE_TOPIC_ID || '2').trim();
 const MEMBER_TOPICS = {
   coa: MEMBER_COA_TOPIC_ID,
   groupBuy: MEMBER_GB_TOPIC_ID,
   store: MEMBER_STORE_TOPIC_ID,
+  announce: MEMBER_ANNOUNCE_TOPIC_ID,
 };
 const SITE_ENABLED = !!(BOT_API_KEY && SITE_ALERTS_CHAT_ID);
 const SITE_POLL_MS = parseInt(process.env.HABIBI_SITE_POLL_MS || '30000', 10) || 30000;
@@ -545,6 +547,7 @@ function formatMemberAnnouncement(ev) {
     return '🆕 <b>' + esc(ev.detail || 'Now in stock') + '</b>';
   }
   if (ev.kind === 'apothecary_added') return formatApothecaryBatch([ev.detail]);
+  if (STOCK_KINDS.has(ev.kind)) return formatStockLine(ev);
   return null;
 }
 
@@ -554,6 +557,21 @@ const APOTHECARY_BATCH_MS = 2 * 60 * 1000;
 function formatApothecaryBatch(names) {
   const list = (names || []).map((n) => String(n || '').trim()).filter(Boolean);
   return 'New in the Apothecary:\n' + list.map(esc).join('\n');
+}
+
+// Stock alerts (update 20): Announcements topic, batched ~2 min,
+// no prices/counts/links. detail is JSON item identity.
+const STOCK_KINDS = new Set(['stock_low', 'stock_out', 'stock_back']);
+function formatStockLine(ev) {
+  let d = {};
+  try { d = JSON.parse(ev.detail || '{}'); } catch (e) { d = {}; }
+  const name = String(d.name || '').trim();
+  const strength = String(d.strength || '').trim();
+  const wh = (d.warehouse || ev.warehouse) === 'usa' ? 'USA warehouse' : 'China warehouse';
+  const item = esc(name + (strength ? ' ' + strength : '')) + ' (' + wh + ')';
+  if (ev.kind === 'stock_low') return 'Low stock: ' + item + '. 4 or fewer left.';
+  if (ev.kind === 'stock_out') return 'Sold out: ' + item + '.';
+  return 'Back in stock: ' + item + '.';
 }
 
 function planSiteEventActions(ev, liveDms, topics, memberTopics) {
@@ -585,6 +603,10 @@ function planSiteEventActions(ev, liveDms, topics, memberTopics) {
   }
   if (ev.kind === 'apothecary_added') {
     actions.push({ to: 'member', topicId: m.store, text: formatMemberAnnouncement(ev), button: null });
+    return actions;
+  }
+  if (STOCK_KINDS.has(ev.kind)) {
+    actions.push({ to: 'member', topicId: m.announce, text: formatMemberAnnouncement(ev), button: null });
     return actions;
   }
   if (ev.kind === 'support_created' || ev.kind === 'support_customer_reply' || ev.kind === 'support_closed') {
@@ -846,7 +868,7 @@ module.exports = {
   eventRefId, supportTicketId, supportTopic, siteTicketUrl, siteCoaUrl, siteEventTopicId,
   gbStatusAllowed,
   formatSiteEventAlert, formatMemberAnnouncement, siteBuyerDmText, planSiteEventActions, advanceSiteCursor,
-  cannonText, cannonButton, formatApothecaryBatch, APOTHECARY_BATCH_MS, volleyChunks, CANNON_BREATHERS,
+  cannonText, cannonButton, formatApothecaryBatch, APOTHECARY_BATCH_MS, formatStockLine, STOCK_KINDS, volleyChunks, CANNON_BREATHERS,
   isStaleEvent, shouldStandDown,
   createSiteClient, SITE_LINK_LINE, WELCOME,
   startPayloadAction, linkCommandAction, isGroupMember, checkGroupMembership,
@@ -1167,6 +1189,16 @@ function startBot() {
       text: formatApothecaryBatch(q.names), button: null }]);
   }
 
+  async function maybeFlushStock() {
+    const store = loadStore();
+    const q = store.stockQueue;
+    if (!q || !q.lines || !q.lines.length || Date.now() < (q.dueAt || 0)) return;
+    store.stockQueue = { lines: [] };
+    saveStore(store);
+    await executeSiteActions([{ to: 'member', topicId: MEMBER_TOPICS.announce,
+      text: q.lines.join('\n'), button: null }]);
+  }
+
   async function pollSiteOnce() {
     if (!SITE_ENABLED || sitePollRunning) return;
     sitePollRunning = true;
@@ -1202,9 +1234,19 @@ function startBot() {
       saveStore(store);
       await maybeAutoFireCannon();
       await maybeFlushApothecary();
+      await maybeFlushStock();
       const coaBurst = freshAll.filter((ev) => ev.kind === 'coa_added');
       let cannonLoaded = false;
       for (const ev of freshAll) {
+        if (STOCK_KINDS.has(ev.kind)) {
+          const s5 = loadStore();
+          const q = s5.stockQueue || { lines: [] };
+          q.lines.push(formatStockLine(ev));
+          q.dueAt = Date.now() + APOTHECARY_BATCH_MS;
+          s5.stockQueue = q;
+          saveStore(s5);
+          continue;
+        }
         if (ev.kind === 'apothecary_added') {
           const s4 = loadStore();
           const q = s4.apothecaryQueue || { names: [] };
