@@ -1679,7 +1679,7 @@ function startBot() {
     if (!isPrivate(msg)) {
       const norm = text.toLowerCase().replace(/[аеоірсху]/g,
         (c) => ({ 'а': 'a', 'е': 'e', 'о': 'o', 'і': 'i', 'р': 'p', 'с': 'c', 'х': 'x', 'у': 'y' }[c] || c));
-      if (/chat.*is moving/.test(norm) && /launch/.test(norm)) {
+      if (/chat.*is moving/.test(norm) && /launch/.test(norm) && !/phishing|do not click/.test(norm)) {
         bot.deleteMessage(msg.chat.id, msg.message_id).catch(() => {});
         opsAlert('Deleted Launch phishing post from @' +
           (msg.from.username || msg.from.id) + ' in main group.').catch(() => {});
