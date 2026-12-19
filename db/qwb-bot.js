@@ -461,6 +461,9 @@ async function handleNewChatMembers(message) {
 // No username in the main group: plain text is allowed; links,
 // @mentions, and media = silent delete, no notice, no ban
 // (spam still bans). Dec 10: members were freaking out over the notice.
+// Dec 19: CUSTOMER REVIEW topic (thread 14) is exempt from the media
+// part — no-username customers can post review photos/videos there.
+// Links/mentions still delete there; spam rules still ban there.
 // Admins, bots, and whitelisted Ryan are exempt throughout;
 // qwbiotech.com links allowed. Every guard ban is logged to the
 // main staff alerts room (who, rule, message text) and the console.
@@ -574,11 +577,16 @@ async function pitchMentionIsSpam(chatId, pitch) {
 
 // Content a no-username account may not post: any link (qwbiotech.com
 // included), any @mention (the bot itself excepted, so commands work),
-// and any photo/video/media.
+// and any photo/video/media. In CUSTOMER REVIEW (thread 14) photos and
+// videos are allowed; links/mentions in the caption still count.
+const CUSTOMER_REVIEW_THREAD_ID = 14;
 const MEDIA_FIELDS = ["photo", "video", "animation", "document", "sticker",
   "voice", "audio", "video_note"];
-function noUsernameRestricted(message) {
-  if (MEDIA_FIELDS.some((f) => message[f])) return true;
+function noUsernameRestricted(message, allowPhotoVideo = false) {
+  const media = allowPhotoVideo
+    ? MEDIA_FIELDS.filter((f) => f !== "photo" && f !== "video")
+    : MEDIA_FIELDS;
+  if (media.some((f) => message[f])) return true;
   if (linkHosts(message).length) return true;
   for (const entities of [message.entities, message.caption_entities]) {
     for (const e of entities || []) {
@@ -630,7 +638,8 @@ async function moderateGroupMessage(message) {
   const tier = linkTier(message);
   const forum = inMain && isForumPromo(messageText(message));
   const mention = inMain ? mentionAnalysis(message) : { repeated: false, pitch: [] };
-  const noUsername = inMain && !message.from?.username && noUsernameRestricted(message);
+  const inReview = inMain && message.message_thread_id === CUSTOMER_REVIEW_THREAD_ID;
+  const noUsername = inMain && !message.from?.username && noUsernameRestricted(message, inReview);
   let banRule = tier === 1 ? "pdfhost link"
     : forum ? "forum/community promo"
     : mention.repeated ? "mention spam (repeated @handle)" : null;
@@ -762,5 +771,5 @@ module.exports = {
   TRACK_DM_TEXT, TRACK_GROUP_POINTER, linkTier, PDFHOST_NOTICE, customerAlertsOn, siteBase, handleMyChatMember, TG_ROUTE, ORDERS_ROUTE,
   WELCOME_CHAT_ID, WELCOME_KEYBOARD, welcomeText, welcomeUser, handleChatMember, handleNewChatMembers,
   AU_ALERTS_CHAT_ID, UK_ALERTS_CHAT_ID, isForumPromo, mentionAnalysis, moderateGroupMessage, noUsernameRestricted,
-  WHITELISTED_USER_IDS, isWhitelisted, logGuardBan,
+  WHITELISTED_USER_IDS, isWhitelisted, logGuardBan, CUSTOMER_REVIEW_THREAD_ID,
 };
