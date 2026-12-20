@@ -130,7 +130,7 @@ function startDiscordMirror() {
   if (!DISCORD_TOKEN || discordClient) return;
   try {
     const { Client, GatewayIntentBits } = require('discord.js');
-    discordClient = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers, GatewayIntentBits.GuildMessageReactions], partials: ['MESSAGE', 'REACTION', 'USER'] });
+    discordClient = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers, GatewayIntentBits.GuildMessageReactions, GatewayIntentBits.GuildMessages], partials: ['MESSAGE', 'REACTION', 'USER'] });
     discordClient.once('ready', async () => {
       console.error('[habibi] Discord mirror online as ' + discordClient.user.tag);
       try {
@@ -215,6 +215,12 @@ function startDiscordMirror() {
         else await member.roles.remove(role).catch(() => {});
       } catch (e) { console.error('[habibi] ping role failed:', e.message); }
     }
+    discordClient.on('messageCreate', (m) => {
+      // #connect: plain-text codes get deleted, slash prompt only.
+      if (m.channelId === '1583678287132229712' && !m.author.bot) {
+        m.delete().catch(() => {});
+      }
+    });
     discordClient.on('messageReactionAdd', (r, u) => pingRoleToggle(r, u, true));
     discordClient.on('messageReactionRemove', (r, u) => pingRoleToggle(r, u, false));
     discordClient.on('error', (e) => console.error('[habibi] Discord error:', e.message));
