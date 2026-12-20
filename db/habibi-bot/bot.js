@@ -686,6 +686,8 @@ function siteBuyerDmText(ev) {
     let t = '🚚 <b>Your Habibi Labs order has shipped</b>\nOrder <b>' + esc(ev.order_code) + '</b>';
     if (ev.carrier) t += '\nCarrier: ' + esc(ev.carrier);
     if (ev.tracking_number) t += '\nTracking: ' + esc(ev.tracking_number);
+    t += '\n\n🎥 When it arrives, please take a video opening the package — ' +
+      'it helps us sort out any missing or broken product.';
     return t;
   }
   if (ev.kind === 'delivered') {
