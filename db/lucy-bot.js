@@ -11,6 +11,7 @@
 "use strict";
 
 const crypto = require("crypto");
+const { BLACKLISTED_USERS, blacklistEntry } = require("./blacklist");
 
 const SITE_BASE = "https://lucypeptide.com";
 const TG_ROUTE = "/api/lucy/telegram/webhook";
@@ -454,10 +455,54 @@ async function handleTgMessage(message) {
   }
 }
 
+// Join blacklist (db/blacklist.js, shared with QWB): listed joiner is
+// banned at once, messages revoked, logged to staff, no roster add.
+// Staff IDs are never banned. Global Net itself is not accessible;
+// BadBot in the group is the route to that list.
+async function blacklistBan(user) {
+  const entry = blacklistEntry(user);
+  if (!entry || user?.is_bot || STAFF_TG_IDS.includes(String(user.id))) return false;
+  let banned = false;
+  try {
+    await tg("banChatMember", { chat_id: groupId(), user_id: user.id, revoke_messages: true });
+    banned = true;
+  } catch (e) { console.error("lucy blacklist ban:", e.message); }
+  const who = [user.first_name, user.last_name].filter(Boolean).join(" ") || "(no name)";
+  const handle = user.username ? `@${user.username}` : "(no username)";
+  console.log(`lucy guard ban: rule=blacklist join check banned=${banned} user=${user.id} username=${user.username || "-"}`);
+  await tgStaff([
+    banned ? "🚫 GLP guard ban" : "⚠️ GLP guard ban FAILED",
+    `Who: ${who} (${handle}) · ID ${user.id}`,
+    "Rule: blacklist join check",
+    `Message: (no message — join check) ${entry.reason}`,
+  ].join("\n")).catch((e) => console.error("lucy guard ban log:", e.message));
+  await rosterRemove(user.id);
+  return true;
+}
+
+// Startup sweep: ban listed accounts already sitting in the group.
+async function enforceBlacklist() {
+  if (!groupId()) return;
+  for (const entry of BLACKLISTED_USERS) {
+    try {
+      const m = await tg("getChatMember", { chat_id: groupId(), user_id: entry.id });
+      if (["member", "restricted"].includes(m?.status)) {
+        await blacklistBan(m.user || { id: entry.id, username: entry.username });
+      } else {
+        console.log(`lucy blacklist: @${entry.username} (${entry.id}) status=${m?.status}, not in GLP group`);
+      }
+    } catch (e) {
+      console.log(`lucy blacklist: @${entry.username} (${entry.id}) not reachable in GLP group: ${e.message}`);
+    }
+  }
+}
+
 async function handleChatMember(cm) {
   const user = cm?.new_chat_member?.user;
   if (!user || String(cm.chat?.id) !== String(groupId())) return;
   const status = cm.new_chat_member.status;
+  const wasIn = ["member", "administrator", "creator"].includes(cm.old_chat_member?.status);
+  if (!wasIn && ["member", "restricted"].includes(status) && await blacklistBan(user)) return;
   if (["member", "administrator", "creator"].includes(status)) await rosterAdd(user);
   if (["left", "kicked"].includes(status)) await rosterRemove(user.id);
 }
@@ -637,6 +682,7 @@ function mountLucyBot(app) {
 
   dbInit()
     .then(() => initTelegram())
+    .then(() => enforceBlacklist())
     .then(() => initDiscord())
     .then(() => startScheduler())
     .catch((e) => console.error("lucy bot init:", e.message));
@@ -646,4 +692,5 @@ function mountLucyBot(app) {
 module.exports = {
   mountLucyBot, beijingParts, prizeForWeekday, pickWinner, timingSafeEqualStr,
   staffText, staffOptions, customerText, nudgeText, nudgeOptions, trackOrderText, nextDrawText, filterTgRoster, isDiscordEligible, slotFrame, tgMention, TG_ROUTE, ORDERS_ROUTE,
+  handleChatMember, blacklistBan, enforceBlacklist,
 };

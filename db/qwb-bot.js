@@ -9,6 +9,7 @@
 "use strict";
 
 const crypto = require("crypto");
+const { BLACKLISTED_USERS, blacklistEntry } = require("./blacklist");
 
 const TG_ROUTE = "/api/qwb/telegram/webhook";
 const ORDERS_ROUTE = "/api/qwb/orders/webhook";
@@ -444,15 +445,54 @@ function joinedStatus(member) {
   return ["member", "administrator", "creator"].includes(member.status);
 }
 
+// Join blacklist (db/blacklist.js): listed joiner is banned at once,
+// messages revoked, logged to staff like a guard ban, no welcome.
+// Whitelisted Ryan is never banned. Global Net itself is not
+// accessible; BadBot in the group is the route to that list.
+async function blacklistBan(user, chat) {
+  const entry = blacklistEntry(user);
+  if (!entry || isWhitelisted(user) || user?.is_bot) return false;
+  let banned = false;
+  try {
+    await tg("banChatMember", { chat_id: chat.id, user_id: user.id, revoke_messages: true });
+    banned = true;
+  } catch (e) { console.error("qwb blacklist ban:", e.message); }
+  await logGuardBan({ from: user, chat }, "blacklist join check", banned,
+    `(no message — join check) ${entry.reason}`);
+  return true;
+}
+
+// Startup sweep: ban listed accounts already sitting in the main
+// group (e.g. @Pep4Res, Dec 19). Already-out accounts just log.
+async function enforceBlacklist() {
+  for (const entry of BLACKLISTED_USERS) {
+    try {
+      const m = await tg("getChatMember", { chat_id: WELCOME_CHAT_ID, user_id: entry.id });
+      if (["member", "restricted"].includes(m?.status)) {
+        await blacklistBan(m.user || { id: entry.id, username: entry.username },
+          { id: WELCOME_CHAT_ID, title: "Quanzhou Wuyou Biotechnology Co., Ltd.2.0" });
+      } else {
+        console.log(`qwb blacklist: @${entry.username} (${entry.id}) status=${m?.status}, not in main group`);
+      }
+    } catch (e) {
+      console.log(`qwb blacklist: @${entry.username} (${entry.id}) not reachable in main group: ${e.message}`);
+    }
+  }
+}
+
 async function handleChatMember(cm) {
   if (String(cm?.chat?.id) !== WELCOME_CHAT_ID) return;
   if (joinedStatus(cm.old_chat_member) || !joinedStatus(cm.new_chat_member)) return;
+  if (await blacklistBan(cm.new_chat_member.user, cm.chat)) return;
   await welcomeUser(cm.new_chat_member.user);
 }
 
 async function handleNewChatMembers(message) {
   if (String(message?.chat?.id) !== WELCOME_CHAT_ID) return;
-  for (const user of message.new_chat_members || []) await welcomeUser(user);
+  for (const user of message.new_chat_members || []) {
+    if (await blacklistBan(user, message.chat)) continue;
+    await welcomeUser(user);
+  }
 }
 
 // Spam guard. Ban tier (delete + ban + standing notice): pdfhost.io
@@ -611,12 +651,12 @@ const SERVICE_FIELDS = ["left_chat_member", "pinned_message", "new_chat_title",
   "general_forum_topic_hidden", "general_forum_topic_unhidden"];
 
 // Staff-visible ban log: main alerts room + console, every guard ban.
-async function logGuardBan(message, rule, banned) {
+async function logGuardBan(message, rule, banned, textOverride) {
   const from = message.from || {};
   const who = [from.first_name, from.last_name].filter(Boolean).join(" ") || "(no name)";
   const handle = from.username ? `@${from.username}` : "(no username)";
   const media = MEDIA_FIELDS.find((f) => message[f]);
-  const text = messageText(message).slice(0, 500) || (media ? `(${media}, no caption)` : "(no text)");
+  const text = textOverride || messageText(message).slice(0, 500) || (media ? `(${media}, no caption)` : "(no text)");
   console.log(`qwb guard ban: rule=${rule} banned=${banned} user=${from.id} username=${from.username || "-"} chat=${message.chat.id} text=${JSON.stringify(text)}`);
   const staffChat = env("QWB_TG_STAFF_CHAT_ID");
   if (!staffChat) return;
@@ -761,6 +801,7 @@ function mountQWBBot(app) {
   dbInit()
     .then(() => restoreWelcomePosts())
     .then(() => initTelegram())
+    .then(() => enforceBlacklist())
     .catch((e) => console.error("qwb bot init:", e.message));
   return true;
 }
@@ -772,4 +813,5 @@ module.exports = {
   WELCOME_CHAT_ID, WELCOME_KEYBOARD, welcomeText, welcomeUser, handleChatMember, handleNewChatMembers,
   AU_ALERTS_CHAT_ID, UK_ALERTS_CHAT_ID, isForumPromo, mentionAnalysis, moderateGroupMessage, noUsernameRestricted,
   WHITELISTED_USER_IDS, isWhitelisted, logGuardBan, CUSTOMER_REVIEW_THREAD_ID,
+  blacklistBan, enforceBlacklist,
 };
