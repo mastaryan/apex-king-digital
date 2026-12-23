@@ -100,6 +100,56 @@ app.post('/api/admin/schema', authRequired, async (req, res) => {
   }
 });
 
+// ---------- SQLite migration + backup (2026-12-23) ----------
+// Admin-auth only. Migration copies PG -> SQLite on the /data disk and
+// verifies counts+checksums; it refuses to overwrite a LIVE SQLite DB
+// unless the body carries the explicit confirm string (rollback safety:
+// PG is untouched either way, flip DB_ENGINE back to roll back).
+app.post('/api/admin/migrate-sqlite', authRequired, async (req, res) => {
+  try {
+    const { dbEngine } = require('./db/pg');
+    if (dbEngine() === 'sqlite' && (!req.body || req.body.confirm !== 'overwrite-live-sqlite'))
+      return res.status(409).json({ error: 'SQLite is live; pass confirm=overwrite-live-sqlite to re-copy from PG' });
+    const { migratePgToSqlite } = require('./db/sqlite-migrate');
+    res.json({ ok: true, report: await migratePgToSqlite() });
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e).slice(0, 500) });
+  }
+});
+
+// Nightly backup pull: consistent VACUUM INTO snapshot of the SQLite DB.
+app.get('/api/admin/backup-sqlite', authRequired, (req, res) => {
+  try {
+    const { backupSnapshot } = require('./db/sqlite-migrate');
+    const buf = backupSnapshot();
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Disposition', 'attachment; filename="dashboard.db"');
+    res.send(buf);
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e).slice(0, 500) });
+  }
+});
+
+// Engine + row-count status for verification (admin only, no row data).
+app.get('/api/admin/db-status', authRequired, async (req, res) => {
+  try {
+    const { getPool, dbEngine } = require('./db/pg');
+    const tables = ['sites', 'invoices', 'customers', 'audits', 'mrtv_customers',
+      'mrtv_ledger_events', 'mrtv_email_log', 'mockups', 'local_seo_items'];
+    const counts = {};
+    for (const t of tables) {
+      try {
+        const { rows } = await getPool().query('SELECT COUNT(*)::int AS n FROM ' + t);
+        counts[t] = rows[0].n;
+      } catch (e) { counts[t] = 'error: ' + String(e.message || e).slice(0, 80); }
+    }
+    res.json({ engine: dbEngine(), qyPaused: process.env.QY_BOT_PAUSED === '1',
+      node: process.version, counts });
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e).slice(0, 500) });
+  }
+});
+
 // ---------- sites store (centralized: db/store.js) ----------
 // Files are the source of truth during dual-write; the PG mirror updates
 // after every file write when USE_POSTGRES=1 (see db/store.js).

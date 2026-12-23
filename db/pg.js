@@ -21,7 +21,14 @@ function sslFor(url) {
   return false; // localhost + Render internal bare hostnames: plain
 }
 
+// DB_ENGINE=sqlite (2026-12-23) selects the node:sqlite shim in
+// db/sqlite.js (same query surface); anything else = Postgres, which
+// stays as the rollback path. USE_POSTGRES=1 remains the master
+// "database features on" flag for both engines.
+function dbEngine() { return process.env.DB_ENGINE === "sqlite" ? "sqlite" : "postgres"; }
+
 function getPool() {
+  if (dbEngine() === "sqlite") return require("./sqlite").getSqlitePool();
   if (pool) return pool;
   const url = process.env.DATABASE_URL || "";
   if (!url) throw new Error("DATABASE_URL not set");
@@ -34,11 +41,12 @@ function getPool() {
 // of truth until cutover (Ryan confirms); a PG failure must never break
 // a user-facing request.
 function pgEnabled() {
-  return process.env.USE_POSTGRES === "1" && !!process.env.DATABASE_URL;
+  if (process.env.USE_POSTGRES !== "1") return false;
+  return dbEngine() === "sqlite" || !!process.env.DATABASE_URL;
 }
 
 async function closePool() {
   if (pool) { const p = pool; pool = null; await p.end().catch(() => {}); }
 }
 
-module.exports = { getPool, pgEnabled, closePool, sslFor };
+module.exports = { getPool, pgEnabled, closePool, sslFor, dbEngine };

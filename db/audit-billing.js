@@ -25,6 +25,7 @@
 // stays current as sites improve.
 "use strict";
 const crypto = require("crypto");
+const express = require("express"); // was missing: mount threw at IPN route, later routes never registered
 const { getPool, pgEnabled } = require("./pg");
 const { PRICES, LINKS, unlockAfterPurchase, fixAmountCents } = require("./billing");
 const { scoreFor, maskDomain } = require("./audits");

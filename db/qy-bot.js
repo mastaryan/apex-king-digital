@@ -800,7 +800,18 @@ async function initTelegram() {
   console.log(`qy bot: Telegram webhook set: ${payload.url}`);
 }
 
+// QY_BOT_PAUSED=1 (Ryan 2026-12-23, QY store suspended): ack-and-drop
+// webhook updates, skip Telegram setup entirely. Token stays in env;
+// resume = unset/flip the flag + redeploy. Other bots unaffected.
+function qyPaused() { return env("QY_BOT_PAUSED") === "1"; }
+
 function mountQYBot(app) {
+  if (qyPaused()) {
+    app.post(EVENTS_ROUTE, (req, res) => res.sendStatus(200));
+    app.post(TG_ROUTE, (req, res) => res.sendStatus(200));
+    console.log("qy bot: PAUSED via QY_BOT_PAUSED (webhooks acked and dropped)");
+    return false;
+  }
   app.post(EVENTS_ROUTE, async (req, res) => {
     if (!timingSafeEqualStr(req.get("X-Qy-Webhook-Secret"), env("QY_WEBHOOK_SECRET"))) {
       return res.sendStatus(401);
@@ -835,7 +846,7 @@ function mountQYBot(app) {
 }
 
 module.exports = {
-  mountQYBot, TG_ROUTE, EVENTS_ROUTE, CUSTOMER_CHAT_ID, ADMIN_CHAT_ID,
+  mountQYBot, qyPaused, TG_ROUTE, EVENTS_ROUTE, CUSTOMER_CHAT_ID, ADMIN_CHAT_ID,
   TOPICS, ADMIN_TOPICS, TG_COMMANDS, HELP_TEXT, ORDERING_TEXT,
   ANNOUNCEMENT_TEXT, SHIPPING_TEXT, staffText, staffOptions, coaText,
   coaOptions, customerText, plainStatus, itemsText, hasBadLink, linkHosts,
