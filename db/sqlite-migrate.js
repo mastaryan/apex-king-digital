@@ -53,6 +53,14 @@ function convertValue(v, col) {
   return v;
 }
 function checksum(rows) {
+  // Canonical order: PG and SQLite collations sort keys differently.
+  const canon = rows.map((r) => JSON.stringify(r.map((v) =>
+    Buffer.isBuffer(v) ? "buf:" + v.toString("base64") : v))).sort();
+  const h = crypto.createHash("sha256");
+  for (const line of canon) { h.update(line); h.update("\n"); }
+  return h.digest("hex").slice(0, 16);
+}
+function checksumOld(rows) {
   const h = crypto.createHash("sha256");
   for (const r of rows) {
     h.update(JSON.stringify(r.map((v) => (Buffer.isBuffer(v) ? "buf:" + v.toString("base64") : v))));
