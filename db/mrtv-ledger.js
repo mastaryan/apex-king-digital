@@ -58,7 +58,9 @@ function fmtSignedC(c) { return (c < 0 ? "-$" : "+$") + (Math.abs(c) / 100).toFi
 // effects[id] = per-event deltas {markC, ryanC, credits, markEarnedC, ryanEarnedC, markPaidC, ryanPaidC, lifetimeGrossC}.
 // Exported for local verification (node harness, no DB needed).
 function computeLedger(events) {
-  const evs = [...(events || [])].sort((a, b) => (a.seq - b.seq) || (a.id < b.id ? -1 : 1));
+  const evs = [...(events || [])].sort((a, b) =>
+    (new Date(a.created_at || 0) - new Date(b.created_at || 0)) ||
+    ((a.seq || 0) - (b.seq || 0)) || (a.id < b.id ? -1 : 1));
   const st = { lifetimeGrossC: 0, markOwedC: 0, ryanOwedC: 0, credits: 0, markEarnedC: 0, ryanEarnedC: 0, markPaidC: 0, ryanPaidC: 0 };
   const effects = {};
   for (const e of evs) {
@@ -232,7 +234,7 @@ function mountMrtvLedger(app, authRequired) {
 
   async function currentState() {
     const { rows } = await getPool().query(
-      "SELECT id, seq, kind, payload, note, created_at FROM mrtv_ledger_events ORDER BY seq ASC");
+      "SELECT id, seq, kind, payload, note, created_at FROM mrtv_ledger_events ORDER BY created_at ASC, seq ASC");
     return { rows, ...computeLedger(rows) };
   }
 
