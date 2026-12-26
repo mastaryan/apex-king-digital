@@ -41,7 +41,7 @@ function announceThreadId() {
 // ---------- storage (Postgres when available, memory fallback) ----------
 let pool = null;
 try { pool = require("./pg").getPool(); } catch { pool = null; }
-const mem = { links: new Map(), events: new Set(), roster: new Map(), draws: new Set() };
+const mem = { links: new Map(), events: new Set(), roster: new Map(), draws: new Set(), strikes: new Map() };
 
 async function dbInit() {
   if (!pool) { console.warn("lucy bot: no DATABASE_URL, using in-memory store"); return; }
@@ -53,6 +53,8 @@ async function dbInit() {
     tg_user_id TEXT PRIMARY KEY, username TEXT, first_name TEXT)`);
   await pool.query(`CREATE TABLE IF NOT EXISTS lucy_draws (
     draw_key TEXT PRIMARY KEY, winner_ref TEXT, drawn_at TIMESTAMPTZ DEFAULT now())`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS lucy_spam_strikes (
+    tg_user_id TEXT PRIMARY KEY, strikes INT NOT NULL DEFAULT 0, updated_at TIMESTAMPTZ DEFAULT now())`);
 }
 
 async function linkSave(customerId, platform, userId) {
@@ -396,11 +398,55 @@ async function handleTrack(userId, reply) {
   for (const order of data.orders) await reply(trackOrderText(order));
 }
 
+// ---------- Dapeng spam guard (Ryan Dec 24) ----------
+// Any mention of @dapengsupplybot in main group: delete post.
+// 1st mention: warning post naming them. 2nd: ban. Staff exempt.
+const SPAM_MENTION_RE = /@?dapengsupplybot/i;
+function mentionsSpam(message) {
+  const texts = [message.text, message.caption].filter(Boolean);
+  if (texts.some((t) => SPAM_MENTION_RE.test(t))) return true;
+  const ents = [...(message.entities || []), ...(message.caption_entities || [])];
+  return ents.some((e) => SPAM_MENTION_RE.test(e.url || "") || (e.user && SPAM_MENTION_RE.test(e.user.username || "")));
+}
+async function strikeAdd(userId) {
+  const id = String(userId);
+  if (!pool) { const n = (mem.strikes.get(id) || 0) + 1; mem.strikes.set(id, n); return n; }
+  const r = await pool.query(
+    `INSERT INTO lucy_spam_strikes (tg_user_id, strikes) VALUES ($1,1)
+     ON CONFLICT (tg_user_id) DO UPDATE SET strikes=lucy_spam_strikes.strikes+1, updated_at=now()
+     RETURNING strikes`, [id]);
+  return r.rows[0].strikes;
+}
+async function spamGuard(message) {
+  if (String(message.chat?.id) !== String(groupId())) return false;
+  const user = message.from;
+  if (!user || user.is_bot || STAFF_TG_IDS.includes(String(user.id))) return false;
+  if (!mentionsSpam(message)) return false;
+  await tg("deleteMessage", { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {});
+  const strikes = await strikeAdd(user.id).catch(() => 1);
+  const threadOpts = message.message_thread_id ? { message_thread_id: message.message_thread_id } : {};
+  if (strikes >= 2) {
+    let banned = false;
+    try { await tg("banChatMember", { chat_id: message.chat.id, user_id: user.id, revoke_messages: true }); banned = true; }
+    catch (e) { console.error("lucy spam ban:", e.message); }
+    await rosterRemove(user.id);
+    console.log(`lucy guard ban: rule=dapeng mention strike=${strikes} banned=${banned} user=${user.id}`);
+    await tgStaff(`🚫 GLP guard ban\nWho: ${displayName(user)} · ID ${user.id}\nRule: second @dapengsupplybot mention`).catch(() => {});
+  } else {
+    await tgSend(message.chat.id,
+      `⚠️ ${tgMention(user)} — spam warning. That post was deleted.\nNo advertising other shops here. Hit the road with that, or next time you're kicked.`,
+      { parse_mode: "HTML", ...threadOpts }).catch((e) => console.error("lucy spam warning:", e.message));
+    console.log(`lucy guard warning: rule=dapeng mention strike=1 user=${user.id}`);
+  }
+  return true;
+}
+
 async function handleTgMessage(message) {
   if (!message?.chat?.id) return;
   const inMainGroup = String(message.chat.id) === String(groupId());
   const inStaff = String(message.chat.id) === String(staffChatId());
   if (inMainGroup && message.from) await rosterAdd(message.from);
+  if (await spamGuard(message)) return;
   if (!message.text) return;
 
   const parts = message.text.trim().split(/\s+/);
@@ -692,5 +738,5 @@ function mountLucyBot(app) {
 module.exports = {
   mountLucyBot, beijingParts, prizeForWeekday, pickWinner, timingSafeEqualStr,
   staffText, staffOptions, customerText, nudgeText, nudgeOptions, trackOrderText, nextDrawText, filterTgRoster, isDiscordEligible, slotFrame, tgMention, TG_ROUTE, ORDERS_ROUTE,
-  handleChatMember, blacklistBan, enforceBlacklist,
+  handleChatMember, blacklistBan, enforceBlacklist, mentionsSpam, spamGuard,
 };
