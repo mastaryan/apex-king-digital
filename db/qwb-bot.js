@@ -292,7 +292,8 @@ async function isChatAdmin(chatId, userId) {
 // the same topic, then delete the pointer after 30 seconds. No order detail
 // ever goes in a group.
 async function handleGroupTrack(message) {
-  if (!isWhitelisted(message.from) && !(await isChatAdmin(message.chat.id, message.from?.id))) {
+  if (!isWhitelisted(message.from) && !isGuardExemptTopic(message)
+      && !(await isChatAdmin(message.chat.id, message.from?.id))) {
     await tg("deleteMessage", { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {});
   }
   const sent = await tgSend(message.chat.id, TRACK_GROUP_POINTER,
@@ -312,6 +313,14 @@ async function handleGroupTrack(message) {
 // No bots welcomed, no re-welcome within 24 hours, and our post
 // auto-deletes after 12 hours (Rose's posts stay).
 const WELCOME_CHAT_ID = "-1003803680316";
+// AU WAREHOUSE topic (thread 13): exempt from the spam guard entirely
+// since Dec 28 — Simon moderates his own topic, no bot deletions
+// there (guard, /track, and group /link handling included).
+const AU_WAREHOUSE_THREAD_ID = 13;
+function isGuardExemptTopic(message) {
+  return String(message?.chat?.id) === WELCOME_CHAT_ID
+    && message?.message_thread_id === AU_WAREHOUSE_THREAD_ID;
+}
 const WELCOME_DEDUPE_MS = 24 * 60 * 60 * 1000;
 const WELCOME_DELETE_MS = 12 * 60 * 60 * 1000;
 const WELCOME_KEYBOARD = { inline_keyboard: [
@@ -504,9 +513,11 @@ async function handleNewChatMembers(message) {
 // Dec 19: CUSTOMER REVIEW topic (thread 14) is exempt from the media
 // part — no-username customers can post review photos/videos there.
 // Links/mentions still delete there; spam rules still ban there.
+// Dec 28: AU WAREHOUSE topic (thread 13) exempt entirely — Simon
+// moderates his own topic, no bot deletions there.
 // Admins, bots, and whitelisted Ryan are exempt throughout;
-// qwbiotech.com links allowed. Every guard ban is logged to the
-// main staff alerts room (who, rule, message text) and the console.
+// qwbiotech.com links allowed. Every guard ban and deletion is
+// logged to the main staff alerts room (who, rule, topic, text).
 const PDFHOST_NOTICE = "🚫 Caught one: pdfhost spam deleted and the poster is banned — @QWBOrdersBot on duty. 发广告的？慢走不送 👋\nThe only website allowed in here is qwbiotech.com — place your order there today.";
 
 const LINK_RE = /(?:https?:\/\/|www\.)[^\s<>()]+|\b(?:t\.me|wa\.me|discord\.gg)\/[^\s<>()]+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|gg|me|co|site|shop|store|xyz|top|info|biz|online|link|app|dev|tv|cc|ru|cn|uk|au|us|eu|one|live|pro|vip|club|fun|icu|buzz|work|life|world|today|agency|digital|media|network|systems|technology|solutions|services|group|company|business|global|international|center|support|help|zone|city|land|house|farm|market|deals|sale|sales|express|delivery|shipping|download|files|drive|cloud|host|hosting|server|website|blog|news|video|stream|watch|game|casino|bet|poker|win|free|offer|promo|discount|coupon|deal|buy|sell|wholesale|supplier|vendor|telegram|discord|whatsapp|facebook|instagram|twitter|tiktok|youtube|google|amazon|paypal|crypto|wallet|bank|finance|money|health|medical|pharma|peptide|peptides|steroid|sarms|research|labs|lab|biotech|pharmacy|drug|medicine|supplement|protein|fitness|gym|diet|travel|hotel|flight|ticket|booking|rent|car|home|estate|property|school|education|job|jobs|career|law|legal|gov|ai)(?:\/[^\s<>()]*)?/gi;
@@ -650,29 +661,37 @@ const SERVICE_FIELDS = ["left_chat_member", "pinned_message", "new_chat_title",
   "forum_topic_edited", "forum_topic_closed", "forum_topic_reopened",
   "general_forum_topic_hidden", "general_forum_topic_unhidden"];
 
-// Staff-visible ban log: main alerts room + console, every guard ban.
-async function logGuardBan(message, rule, banned, textOverride) {
+// Staff-visible guard log: main alerts room + console, every guard
+// ban and (since Dec 28) every guard deletion, with topic and rule.
+async function logGuardAction(message, rule, kind, ok, textOverride) {
   const from = message.from || {};
   const who = [from.first_name, from.last_name].filter(Boolean).join(" ") || "(no name)";
   const handle = from.username ? `@${from.username}` : "(no username)";
   const media = MEDIA_FIELDS.find((f) => message[f]);
   const text = textOverride || messageText(message).slice(0, 500) || (media ? `(${media}, no caption)` : "(no text)");
-  console.log(`qwb guard ban: rule=${rule} banned=${banned} user=${from.id} username=${from.username || "-"} chat=${message.chat.id} text=${JSON.stringify(text)}`);
+  console.log(`qwb guard ${kind}: rule=${rule} ${kind === "ban" ? "banned" : "deleted"}=${ok} user=${from.id} username=${from.username || "-"} chat=${message.chat.id} topic=${message.message_thread_id || "-"} text=${JSON.stringify(text)}`);
   const staffChat = env("QWB_TG_STAFF_CHAT_ID");
   if (!staffChat) return;
+  const heading = kind === "ban"
+    ? (ok ? "🚫 QWB guard ban" : "⚠️ QWB guard ban FAILED")
+    : (ok ? "🗑 QWB guard delete" : "⚠️ QWB guard delete FAILED");
   const lines = [
-    banned ? "🚫 QWB guard ban" : "⚠️ QWB guard ban FAILED",
+    heading,
     `Who: ${who} (${handle}) · ID ${from.id}`,
     `Rule: ${rule}`,
     `Chat: ${message.chat.title || message.chat.id}${message.message_thread_id ? ` · topic ${message.message_thread_id}` : ""}`,
     `Message: ${text}`,
   ];
-  await tgSend(staffChat, lines.join("\n")).catch((e) => console.error("qwb guard ban log:", e.message));
+  await tgSend(staffChat, lines.join("\n")).catch((e) => console.error("qwb guard log:", e.message));
+}
+async function logGuardBan(message, rule, banned, textOverride) {
+  await logGuardAction(message, rule, "ban", banned, textOverride);
 }
 
 async function moderateGroupMessage(message) {
   if (message.chat.type === "private" || message.sender_chat || message.from?.is_bot) return false;
   if (isWhitelisted(message.from)) return false;
+  if (isGuardExemptTopic(message)) return false;
   if (SERVICE_FIELDS.some((f) => message[f])) return false;
   const inMain = String(message.chat.id) === WELCOME_CHAT_ID;
   const tier = linkTier(message);
@@ -690,7 +709,11 @@ async function moderateGroupMessage(message) {
       banRule = "mention spam (pitch @handle)";
     } else if (!noUsername && tier !== 2) return false;
   }
-  await tg("deleteMessage", { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {});
+  let deleted = false;
+  try {
+    await tg("deleteMessage", { chat_id: message.chat.id, message_id: message.message_id });
+    deleted = true;
+  } catch (e) { console.error("qwb guard delete:", e.message); }
   if (banRule && message.from?.id) {
     let banned = false;
     try {
@@ -701,8 +724,14 @@ async function moderateGroupMessage(message) {
     if (banned) {
       await tgSend(message.chat.id, PDFHOST_NOTICE, threadOptions(message)).catch(() => {});
     }
+  } else {
+    // Non-ban deletion (tier-2 link / no-username restricted): silent
+    // in the group, logged to staff with topic and rule.
+    const rules = [];
+    if (noUsername) rules.push("no-username restricted");
+    if (tier === 2) rules.push("link (tier 2)");
+    await logGuardAction(message, rules.join(" + ") || "guard delete", "delete", deleted);
   }
-  // No-username restricted post: silent delete, no notice.
   return true;
 }
 
@@ -718,7 +747,7 @@ async function handleTgMessage(message) {
   const reply = (t) => tgSend(message.chat.id, t, threadOptions(message));
   const hasStartPayload = command === "/start" && Boolean(parts[1]);
   if (!isPrivate && (command === "/link" || hasStartPayload)) {
-    if (!isWhitelisted(message.from)) {
+    if (!isWhitelisted(message.from) && !isGuardExemptTopic(message)) {
       await tg("deleteMessage", { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {});
     }
     await reply("Link your account in a private chat with me — tap my name and press Start.");
@@ -812,6 +841,7 @@ module.exports = {
   TRACK_DM_TEXT, TRACK_GROUP_POINTER, linkTier, PDFHOST_NOTICE, customerAlertsOn, siteBase, handleMyChatMember, TG_ROUTE, ORDERS_ROUTE,
   WELCOME_CHAT_ID, WELCOME_KEYBOARD, welcomeText, welcomeUser, handleChatMember, handleNewChatMembers,
   AU_ALERTS_CHAT_ID, UK_ALERTS_CHAT_ID, isForumPromo, mentionAnalysis, moderateGroupMessage, noUsernameRestricted,
-  WHITELISTED_USER_IDS, isWhitelisted, logGuardBan, CUSTOMER_REVIEW_THREAD_ID,
+  WHITELISTED_USER_IDS, isWhitelisted, logGuardBan, logGuardAction, CUSTOMER_REVIEW_THREAD_ID,
+  AU_WAREHOUSE_THREAD_ID, isGuardExemptTopic,
   blacklistBan, enforceBlacklist,
 };
