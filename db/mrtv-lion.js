@@ -126,15 +126,17 @@ async function createLionLine({ name, plan, adultOk }) {
 }
 
 // Live Lion credit balance via GET /me (credit is a string); null if unreadable.
+let lionLastError = null;
 async function getLionCredits() {
-  if (!lionConfigured()) return null;
+  if (!lionConfigured()) { lionLastError = "not configured"; return null; }
   try {
     const d = await lionCall("GET", "/me");
     const o = (d && d.data) || d || {};
     const v = o.credit !== undefined ? o.credit : o.credits;
-    if (v !== undefined && v !== null && Number.isFinite(Number(v))) return Number(v);
-  } catch (e) { /* null = unknown */ }
+    if (v !== undefined && v !== null && Number.isFinite(Number(v))) { lionLastError = null; return Number(v); }
+    lionLastError = "no credit field: " + JSON.stringify(d).slice(0, 160);
+  } catch (e) { lionLastError = String(e.message || e).slice(0, 200); }
   return null;
 }
 
-module.exports = { LION_SERVER, lionKey, lionSecret, lionConfigured, lionBase, lionCreditsFor, lionCall, pickUsaBouquets, credsFromLionResponse, createLionLine, getLionCredits, genUsername, pickPackage, pickVods };
+module.exports = { LION_SERVER, lionKey, lionSecret, lionConfigured, lionBase, lionCreditsFor, lionCall, pickUsaBouquets, credsFromLionResponse, createLionLine, getLionCredits, genUsername, pickPackage, pickVods, lionLastError: () => lionLastError };

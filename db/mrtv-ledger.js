@@ -265,7 +265,7 @@ function mountMrtvLedger(app, authRequired) {
         ledgerCredits: state.credits,
         panels: {
           tvdeluxe: { ledgerCredits: state.credits, liveCredits: panelCredits },
-          lion: { ledgerCredits: state.lionCredits, liveCredits: lionLiveCredits },
+          lion: { ledgerCredits: state.lionCredits, liveCredits: lionLiveCredits, liveError: require("./mrtv-lion").lionLastError() },
         },
         rules: { packCostC: PACK_COST_C, creditCostC: CREDIT_COST_C, packs: PACKS },
         events: rows.slice().reverse()
