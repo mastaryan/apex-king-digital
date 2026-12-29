@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("assert");
-const { lionCreditsFor, pickUsaBouquets, credsFromLionResponse, LION_SERVER, lionBase, lionConfigured } = require("../db/mrtv-lion");
+const { lionCreditsFor, pickUsaBouquets, credsFromLionResponse, genUsername, pickPackage, pickVods, LION_SERVER, lionBase, lionConfigured } = require("../db/mrtv-lion");
 const { computeLedger } = require("../db/mrtv-ledger");
 
 assert.strictEqual(LION_SERVER, "http://line.liondnscloud.ru");
@@ -34,4 +34,9 @@ assert.strictEqual(state.credits, 1);          // 13 - 12 tvdeluxe
 assert.strictEqual(state.lionCredits, 8.9);    // 12 - 3 - 0.1
 assert.strictEqual(state.markOwedC, -12500 + 3890); // pack half out, telegram $0, normal half
 assert.strictEqual(state.ryanOwedC, -12500 + 12156 + 3890);
+const u = genUsername(); assert.ok(u.length >= 8 && u.length <= 25 && !/\s/.test(u));
+assert.strictEqual(pickPackage([{id:5,name:"1 YEAR",credits:"1"},{id:6,name:"1 MONTH",credits:"0.1"}], "yearly"), 5);
+assert.strictEqual(pickPackage([{id:5,name:"1 YEAR"},{id:6,name:"1 MONTH"}], "monthly"), 6);
+assert.deepStrictEqual(pickVods([{id:1,name:"VOD - MOVIES"},{id:2,name:"VOD - ADULT +18"}], false), [1]);
+assert.deepStrictEqual(pickVods([{id:1,name:"VOD - MOVIES"},{id:2,name:"VOD - ADULT +18"}], true), [1,2]);
 console.log("mrtv-lion tests passed");

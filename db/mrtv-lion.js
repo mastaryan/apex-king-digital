@@ -69,36 +69,72 @@ function credsFromLionResponse(d) {
   return null;
 }
 
-async function createLionLine({ name, plan, adultOk }) {
-  let bouquets = [];
-  try { bouquets = pickUsaBouquets(await lionCall("GET", "/bouquets"), !!adultOk); }
-  catch (e) { if (e.code === "NO_LION_KEY") throw e; /* bouquets optional if endpoint shape differs */ }
-  const payload = {
-    type: "m3u",
-    name: name, note: name,
-    package: plan === "monthly" ? "1 MONTH" : "1 YEAR",
-    duration: plan === "monthly" ? "1_month" : "1_year",
-    max_connections: 1,
-  };
-  if (bouquets.length) payload.bouquets = bouquets;
-  const d = await lionCall("POST", "/devices", payload);
-  const creds = credsFromLionResponse(d);
-  if (!creds) throw new Error("Lion panel returned no credentials (saw: " + JSON.stringify(d).slice(0, 160) + ")");
-  return creds;
+function genUsername() {
+  const c = "abcdefghjkmnpqrstuvwxyz23456789";
+  let u = "";
+  for (let i = 0; i < 10; i++) u += c[Math.floor(Math.random() * c.length)];
+  return u;
 }
 
-// Live Lion credit balance; null when unconfigured/unreadable (UI says so).
-async function getLionCredits() {
-  if (!lionConfigured()) return null;
-  for (const path of ["/credits", "/dashboard"]) {
-    try {
-      const d = await lionCall("GET", path);
-      const o = (d && d.data) || d || {};
-      const v = o.credits !== undefined ? o.credits : (o.balance !== undefined ? o.balance : o.credit_balance);
-      if (v !== undefined && v !== null && Number.isFinite(Number(v))) return Number(v);
-    } catch (e) { /* try next */ }
+// Packages: GET /packages -> pick id whose credit cost matches duration
+// (yearly 1cr, monthly 0.1cr); fall back to name match.
+function pickPackage(list, plan) {
+  const arr = Array.isArray(list) ? list : (list && (list.data || list.packages || list.items)) || [];
+  const wantCr = plan === "monthly" ? 0.1 : 1;
+  const wantName = plan === "monthly" ? /1\s*month/i : /1\s*year/i;
+  for (const pk of arr) {
+    const cr = Number(pk && (pk.credits !== undefined ? pk.credits : pk.credit !== undefined ? pk.credit : pk.cost));
+    if (Number.isFinite(cr) && Math.abs(cr - wantCr) < 0.001 && pk.id !== undefined) return Number(pk.id);
+  }
+  for (const pk of arr) {
+    if (wantName.test(String((pk && pk.name) || "")) && pk.id !== undefined) return Number(pk.id);
   }
   return null;
 }
 
-module.exports = { LION_SERVER, lionKey, lionSecret, lionConfigured, lionBase, lionCreditsFor, lionCall, pickUsaBouquets, credsFromLionResponse, createLionLine, getLionCredits };
+function pickVods(list, adultOk) {
+  const arr = Array.isArray(list) ? list : (list && (list.data || list.vods || list.items)) || [];
+  const ids = [];
+  for (const b of arr) {
+    const name = String((b && (b.name || b.title)) || "");
+    const id = b && (b.id !== undefined ? b.id : b.bouquet_id);
+    if (id === undefined || id === null) continue;
+    if (/adult|\+18|xxx/i.test(name) && !adultOk) continue;
+    ids.push(id);
+  }
+  return ids;
+}
+
+async function createLionLine({ name, plan, adultOk }) {
+  const pkgs = await lionCall("GET", "/packages");
+  const packageId = pickPackage(pkgs, plan);
+  if (!packageId) throw new Error("Lion panel: no package found for " + plan);
+  let bouquets = [], vods = [];
+  try { bouquets = pickUsaBouquets(await lionCall("GET", "/bouquets?type=bouquets"), !!adultOk); } catch (e) { if (e.code === "NO_LION_KEY") throw e; }
+  try { vods = pickVods(await lionCall("GET", "/bouquets?type=vods"), !!adultOk); } catch (e) { if (e.code === "NO_LION_KEY") throw e; }
+  const username = genUsername();
+  const payload = { package: packageId, username, note: name, country: "US" };
+  if (bouquets.length) payload.bouquets = bouquets;
+  if (vods.length) payload.vods = vods;
+  const d = await lionCall("POST", "/devices/m3u", payload);
+  const creds = credsFromLionResponse(d);
+  if (creds) return creds;
+  // Some panels echo only the device; username we generated is authoritative.
+  const o = (d && d.data) || d || {};
+  if (o.password) return { username, password: String(o.password), id: o.id || null };
+  throw new Error("Lion panel returned no credentials (saw: " + JSON.stringify(d).slice(0, 160) + ")");
+}
+
+// Live Lion credit balance via GET /me (credit is a string); null if unreadable.
+async function getLionCredits() {
+  if (!lionConfigured()) return null;
+  try {
+    const d = await lionCall("GET", "/me");
+    const o = (d && d.data) || d || {};
+    const v = o.credit !== undefined ? o.credit : o.credits;
+    if (v !== undefined && v !== null && Number.isFinite(Number(v))) return Number(v);
+  } catch (e) { /* null = unknown */ }
+  return null;
+}
+
+module.exports = { LION_SERVER, lionKey, lionSecret, lionConfigured, lionBase, lionCreditsFor, lionCall, pickUsaBouquets, credsFromLionResponse, createLionLine, getLionCredits, genUsername, pickPackage, pickVods };
