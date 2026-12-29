@@ -504,6 +504,14 @@ pre.report{white-space:pre-wrap;word-break:break-word;background:#0e0e11;border:
     </details>
     <div style="margin-bottom:12px">
       <input class="tv-custom-input" id="mrtv-search" type="search" placeholder="Search customers — name or code (MR-####)" aria-label="Search customers by name or order code" autocomplete="off" style="width:100%" />
+      <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
+        <label style="font-size:13px;color:var(--dim)">Service</label>
+        <select id="mrtv-panel-filter" class="tv-custom-input" aria-label="Filter customers by service">
+          <option value="">All services</option><option value="tvdeluxe">TVDeluxe</option>
+          <option value="lion">Lion</option><option value="mixed">Mixed</option><option value="pending">Not provisioned</option>
+        </select>
+        <span id="mrtv-panel-counts" style="font-size:13px;color:var(--dim)"></span>
+      </div>
     </div>
     <div id="mrtv-list"></div>
     <div id="mrtv-dormant" style="margin-top:14px"></div>
@@ -2276,6 +2284,18 @@ function loadMrtv(){
 // Dormant = ended 7+ days ago with no renewal (Ryan 2026-10-29). Dormant
 // customers hide under a collapsed group; "Renewal paid" on a dormant row
 // revives them automatically. Delete is offered at 45+ days past end.
+function tvPanelOf(c){
+  var lines = (c.lines || []).filter(function(l){ return !l.demo; });
+  if (!lines.length) return c.provisionedAt ? 'tvdeluxe' : 'pending';
+  var lion = lines.some(function(l){ return l.panel === 'lion' || String(l.server || '').indexOf('liondnscloud') !== -1; });
+  var tvd = lines.some(function(l){ return !(l.panel === 'lion' || String(l.server || '').indexOf('liondnscloud') !== -1); });
+  return lion && tvd ? 'mixed' : (lion ? 'lion' : 'tvdeluxe');
+}
+function tvPanelBadge(c){
+  var p = tvPanelOf(c);
+  var label = { tvdeluxe: 'TVDeluxe', lion: '🦁 Lion', mixed: 'TVDeluxe + Lion', pending: 'Not provisioned' }[p];
+  return ' <span class="chip" title="Service / panel">' + label + '</span>';
+}
 function tvCustomerRow(c, dormant){
       var dl = c.daysLeft;
       var cls = dl === null ? 'tbd' : (dl < 0 ? 'over' : (dl <= 30 ? 'soon' : ''));
@@ -2319,7 +2339,7 @@ function tvCustomerRow(c, dormant){
       // live demo showed no channels). The /demo API route is also guarded
       // server-side; re-enable both if demos come back.
       var headline = dl === null ? '—' : (archived ? 'archived' : (dormant ? 'dormant ' + (-dl) + ' days' : dl + ' days left'));
-      return '<div class="lane-row" data-tv-search="' + esc(((c.name || '') + ' ' + (c.orderCode || '')).toLowerCase()) + '"><div class="m"><button class="linklike" data-tv-detail="' + c.id + '" title="Open customer details" style="font-weight:700;font-size:15px">' + esc(c.name) + '</button>' + (c.orderCode ? ' <code style="font-size:12px;color:var(--dim)">' + esc(c.orderCode) + '</code>' : '') + (c.source === 'website' ? ' <span class="chip" title="Website order — review before provisioning">🌐 website</span>' : '') + (c.referralCount ? ' <span class="chip" title="Customers this person referred">👥 ' + esc(String(c.referralCount)) + ' referral' + (c.referralCount === 1 ? '' : 's') + '</span>' : '') + (archived ? ' <span class="chip">archived · ' + esc(c.archiveReason || 'manual') + '</span>' : '') + ' · ' + esc(c.plan) + ' · ' + esc(c.email || 'no email') + (c.cell ? ' · ' + esc(c.cell) : '') + '<br><span style="color:var(--dim);font-size:13px">' + esc(c.startDate || '') + ' → ' + esc(c.endDate || '') + ' · ' + esc(amt) + ' · ' + esc(String(c.tvCount || 1)) + ' TV' + ((c.tvCount || 1) === 1 ? '' : 's') + ' · ' + esc(c.package === 'usa' ? 'USA only' : (c.package === 'all' ? 'All countries' : 'Select countries')) + (c.adultOk ? ' + adults' : '') + (archived && c.archivedAt ? ' · archived ' + esc(c.archivedAt) : '') + '</span>' + prov + btns + '</div>' +
+      return '<div class="lane-row" data-tv-panel="' + tvPanelOf(c) + '" data-tv-search="' + esc(((c.name || '') + ' ' + (c.orderCode || '')).toLowerCase()) + '"><div class="m"><button class="linklike" data-tv-detail="' + c.id + '" title="Open customer details" style="font-weight:700;font-size:15px">' + esc(c.name) + '</button>' + (c.orderCode ? ' <code style="font-size:12px;color:var(--dim)">' + esc(c.orderCode) + '</code>' : '') + tvPanelBadge(c) + (c.source === 'website' ? ' <span class="chip" title="Website order — review before provisioning">🌐 website</span>' : '') + (c.referralCount ? ' <span class="chip" title="Customers this person referred">👥 ' + esc(String(c.referralCount)) + ' referral' + (c.referralCount === 1 ? '' : 's') + '</span>' : '') + (archived ? ' <span class="chip">archived · ' + esc(c.archiveReason || 'manual') + '</span>' : '') + ' · ' + esc(c.plan) + ' · ' + esc(c.email || 'no email') + (c.cell ? ' · ' + esc(c.cell) : '') + '<br><span style="color:var(--dim);font-size:13px">' + esc(c.startDate || '') + ' → ' + esc(c.endDate || '') + ' · ' + esc(amt) + ' · ' + esc(String(c.tvCount || 1)) + ' TV' + ((c.tvCount || 1) === 1 ? '' : 's') + ' · ' + esc(c.package === 'usa' ? 'USA only' : (c.package === 'all' ? 'All countries' : 'Select countries')) + (c.adultOk ? ' + adults' : '') + (archived && c.archivedAt ? ' · archived ' + esc(c.archivedAt) : '') + '</span>' + prov + btns + '</div>' +
         '<span class="v ' + cls + '" style="font-weight:700;font-size:17px">' + headline + '</span></div>';
 }
     var active = cs.filter(function(c){ return !c.archivedAt && (c.daysLeft === null || c.daysLeft >= -7); });
@@ -2337,6 +2357,10 @@ function tvCustomerRow(c, dormant){
     az.innerHTML = archived.length ?
       '<details><summary style="cursor:pointer;color:var(--dim);font-size:14px">Archive (' + archived.length + ') — expired / refunded, kept for win-back</summary><div style="margin-top:10px">' +
       archived.map(function(c){ return tvCustomerRow(c, false); }).join('') + '</div></details>' : '';
+    var counts = { tvdeluxe: 0, lion: 0, mixed: 0, pending: 0 };
+    cs.filter(function(c){ return !c.archivedAt; }).forEach(function(c){ counts[tvPanelOf(c)]++; });
+    var cntEl = document.getElementById('mrtv-panel-counts');
+    if (cntEl) cntEl.textContent = 'TVDeluxe: ' + counts.tvdeluxe + ' · Lion: ' + counts.lion + (counts.mixed ? ' · Mixed: ' + counts.mixed : '') + (counts.pending ? ' · Not provisioned: ' + counts.pending : '');
     tvFilterCustomers();
   }).catch(function(){});
 }
@@ -2509,18 +2533,21 @@ function tvFilterCustomers(){
   var inp = document.getElementById('mrtv-search');
   if (!inp) return;
   var q = inp.value.trim().toLowerCase();
+  var pf = document.getElementById('mrtv-panel-filter');
+  var panel = pf ? pf.value : '';
   ['mrtv-list', 'mrtv-dormant', 'mrtv-archive'].forEach(function(id){
     var box = document.getElementById(id);
     if (!box) return;
     Array.prototype.forEach.call(box.querySelectorAll('.lane-row'), function(row){
       var hay = row.getAttribute('data-tv-search') || '';
-      row.style.display = (!q || hay.indexOf(q) !== -1) ? '' : 'none';
+      row.style.display = ((!q || hay.indexOf(q) !== -1) && (!panel || row.getAttribute('data-tv-panel') === panel)) ? '' : 'none';
     });
     var det = box.querySelector('details');
-    if (det) det.open = !!q;
+    if (det) det.open = !!(q || panel);
   });
 }
 document.getElementById('mrtv-search').addEventListener('input', tvFilterCustomers);
+document.getElementById('mrtv-panel-filter').addEventListener('change', tvFilterCustomers);
 
 // M.R. TV customer detail card (Ryan 2026-11-01): click a customer name for
 // contact + plan + logins, payment history (ledger), and email history.
