@@ -398,6 +398,19 @@ pre.report{white-space:pre-wrap;word-break:break-word;background:#0e0e11;border:
     <div id="email-stats"></div>
   </div>
 
+  <div id="view-peptidesfinder" class="view hidden">
+    <button class="back" data-nav="home" type="button">← All pieces</button>
+    <h2>PeptidesFinder referrals</h2>
+    <p class="sub">Visitors Google Analytics credits to PeptidesFinder (peptidesfinder.is), and what they did on each site. Counts only include visitors who accept cookies.</p>
+    <div class="chips" id="pf-days">
+      <button class="btn sm" data-pf-days="7" type="button">Last 7 days</button>
+      <button class="btn sm" data-pf-days="28" type="button">Last 28 days</button>
+      <button class="btn sm" data-pf-days="90" type="button">Last 90 days</button>
+      <button class="btn sm" data-pf-refresh="1" type="button">Refresh</button>
+    </div>
+    <div id="pf-stats"><p class="note">Loading…</p></div>
+  </div>
+
   <div id="view-customers" class="view hidden">
     <button class="back" data-nav="home" type="button">← All pieces</button>
     <h2>Customers</h2>
@@ -1820,7 +1833,7 @@ document.getElementById('report-modal').addEventListener('click', function(e){ i
 /* ---------- card home + section views ---------- */
 var currentView = 'home';
 var custData = [], custFilter = 'All', custProducts = [], editingCustId = null;
-var VIEWS = ['home', 'websites', 'invoices', 'audits', 'local-seo', 'bots', 'email', 'customers', 'mockups', 'mrtv'];
+var VIEWS = ['home', 'websites', 'invoices', 'audits', 'local-seo', 'bots', 'email', 'peptidesfinder', 'customers', 'mockups', 'mrtv'];
 function showView(name){
   if (VIEWS.indexOf(name) === -1) name = 'home';
   currentView = name;
@@ -1833,6 +1846,7 @@ function showView(name){
   if (name === 'local-seo') loadLocalSeo();
   if (name === 'bots') loadBots();
   if (name === 'email') loadEmailStats(false);
+  if (name === 'peptidesfinder') loadPeptidesFinder(false);
   if (name === 'customers') loadCustomers();
   if (name === 'mockups') loadMockups();
   if (name === 'mrtv') loadMrtv();
@@ -1863,10 +1877,12 @@ function loadHome(){
       homeCard('bots', 'Bots', esc(h.bots.pending) + ' <small>pending</small>', esc(h.bots.live) + ' live' + (h.bots.down ? ' · ' + h.bots.down + ' down' : '')) +
       homeCard('invoices', 'Invoices', esc(h.invoices.open) + ' <small>open</small>', esc(h.invoices.paid) + ' paid' + (h.upcoming.open !== null ? ' · ' + h.upcoming.open + ' upcoming' : '')) +
       homeCard('email', 'Email', '<span id="home-email-n">…</span>', '<span id="home-email-s">Resend</span>') +
+      homeCard('peptidesfinder', 'PeptidesFinder referrals', '<span id="home-pf-n">…</span>', '<span id="home-pf-s">visitors from PeptidesFinder</span>') +
       homeCard('customers', 'Customers', esc(h.customers.total) + ' <small>customers</small>', 'searchable list') +
       homeCard('mockups', 'Mock-ups', esc(h.mockups.total) + ' <small>mock-ups</small>', esc(h.mockups.draft) + ' draft' + (h.mockups.live ? ' · ' + h.mockups.live + ' live' : '')) +
       homeCard('mrtv', 'M.R. TV', esc(h.mrtv.total) + ' <small>customers</small>', h.mrtv.soonestEnd ? 'next renewal ' + fmtDate(h.mrtv.soonestEnd) : 'no customers yet');
     loadEmailStats(true);
+    loadPeptidesFinder(true);
   }).catch(function(){});
 }
 function loadEmailStats(homeOnly){
@@ -1900,6 +1916,86 @@ function loadEmailStats(homeOnly){
     box.innerHTML = h;
   }).catch(function(){});
 }
+/* ---------- PeptidesFinder referrals ---------- */
+var pfDays = 28;
+var PF_EVENT_LABELS = [
+  ['begin_checkout', 'Checkout starts'],
+  ['purchase', 'Purchases'],
+  ['ticket_created', 'Tickets / contact'],
+  ['outbound_click', 'Outbound clicks'],
+  ['search', 'On-site searches'],
+  ['add_to_cart', 'Added to cart'],
+  ['view_item', 'Product views']
+];
+function pfRow(k, v){
+  return '<div class="row"><span class="k">' + esc(k) + '</span><span class="v">' + esc(v) + '</span></div>';
+}
+function loadPeptidesFinder(homeOnly, refresh){
+  api('/api/peptidesfinder/stats?days=' + pfDays + (refresh ? '&refresh=1' : '')).then(function(r){
+    if (!r.ok) return;
+    var d = r.j;
+    var nEl = document.getElementById('home-pf-n'), sEl = document.getElementById('home-pf-s');
+    if (nEl) {
+      var okSites = (d.sites || []).filter(function(x){ return x.status === 'ok'; });
+      if (d.configured && okSites.length) {
+        var total = okSites.reduce(function(a, x){ return a + (x.totals ? x.totals.sessions : 0); }, 0);
+        nEl.textContent = total;
+        sEl.textContent = 'sessions · last ' + d.days + ' days';
+      } else {
+        nEl.textContent = '—';
+        sEl.textContent = d.configured ? 'not connected yet' : 'PeptidesFinder visitors';
+      }
+    }
+    if (homeOnly) return;
+    var box = document.getElementById('pf-stats');
+    if (!box) return;
+    document.querySelectorAll('#pf-days [data-pf-days]').forEach(function(b){
+      b.style.borderColor = (Number(b.dataset.pfDays) === pfDays) ? 'var(--gold)' : '';
+      b.style.color = (Number(b.dataset.pfDays) === pfDays) ? 'var(--gold)' : '';
+    });
+    if (!d.configured) {
+      box.innerHTML = '<p class="note">Not connected yet — the Google Analytics keys are not set on the dashboard, so there are no numbers to show.</p>';
+      return;
+    }
+    var h = '';
+    (d.sites || []).forEach(function(site){
+      h += '<div class="audit-sec">' + esc(site.name) + ' · ' + esc(site.domain) + '</div>';
+      if (site.status !== 'ok') {
+        h += '<p class="note">' + esc(site.message || 'Not connected yet.') + '</p>';
+        return;
+      }
+      var t = site.totals || {};
+      h += pfRow('Visitors', num(t.users)) +
+        pfRow('Sessions', num(t.sessions)) +
+        pfRow('Engaged sessions', num(t.engagedSessions)) +
+        pfRow('Page views', num(t.pageViews));
+      if (!t.sessions) {
+        h += '<p class="note">No PeptidesFinder visitors recorded yet — badge just went on; counts only include visitors who accept cookies.</p>';
+      }
+      if (site.landingPages && site.landingPages.length) {
+        h += '<div class="audit-sec">Landing pages</div>' +
+          site.landingPages.map(function(lp){ return pfRow(lp.page, lp.sessions + (lp.sessions === 1 ? ' session' : ' sessions')); }).join('');
+      }
+      var ev = site.events || {};
+      h += '<div class="audit-sec">What they did</div>' +
+        PF_EVENT_LABELS.map(function(pair){ return pfRow(pair[1], num(ev[pair[0]] || 0)); }).join('');
+      if (site.searchTerms && site.searchTerms.length) {
+        h += '<div class="audit-sec">Search terms</div>' +
+          site.searchTerms.map(function(st){ return pfRow(st.term, st.count); }).join('');
+      } else if (site.searchTermsNote) {
+        h += '<p class="note">' + esc(site.searchTermsNote) + '</p>';
+      }
+    });
+    h += '<p class="note">Last ' + esc(d.days) + ' days including today, from Google Analytics. A visitor counts here when their session source is PeptidesFinder; the links carry no tracking tags, so anyone who blocks or declines cookies will not appear.' +
+      (d.generatedAt ? ' Updated ' + esc(new Date(d.generatedAt).toLocaleString()) + (d.cached ? ' (cached — Refresh pulls fresh numbers)' : '') + '.' : '') + '</p>';
+    box.innerHTML = h;
+  }).catch(function(){});
+}
+document.getElementById('pf-days').addEventListener('click', function(e){
+  var daysBtn = e.target.closest('button[data-pf-days]');
+  if (daysBtn) { pfDays = Number(daysBtn.dataset.pfDays) || 28; loadPeptidesFinder(false); return; }
+  if (e.target.closest('button[data-pf-refresh]')) loadPeptidesFinder(false, true);
+});
 function lsFlagsHtml(flags){
   var f = flags || {};
   if (f.profile_claimed === true) return '<span class="flag ok">profile claimed</span>';

@@ -344,6 +344,9 @@ try { require('./db/home').mountHome(app, authRequired); } catch (e) { console.e
 // Audits (Phase 2, Tracking Health Score) — PG-backed, behind login
 try { require('./db/audits').mountAudits(app, authRequired); } catch (e) { console.error('audits mount', e.message); }
 
+// PeptidesFinder referrals panel (GA4 Data API, owner-only)
+try { require('./db/peptidesfinder').mountPeptidesFinder(app, authRequired); } catch (e) { console.error('peptidesfinder mount', e.message); }
+
 // QWB operations (read-only proxy to the QWB site's /api/apex API)
 try { require('./db/qwb').mountQwb(app, authRequired); } catch (e) { console.error('qwb mount', e.message); }
 
