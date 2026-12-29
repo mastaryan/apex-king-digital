@@ -1623,7 +1623,9 @@ function mountMrtvProvision(app, authRequired) {
       const { rows } = await getPool().query("SELECT * FROM mrtv_customers WHERE id = $1", [req.params.id]);
       if (!rows.length) return res.status(404).json({ error: "customer not found" });
       const c = rows[0];
-      const panel = (req.body && req.body.panel) === "lion" ? "lion" : "tvdeluxe";
+      const panel = req.body && req.body.panel;
+      if (panel !== "lion" && panel !== "tvdeluxe")
+        return res.status(400).json({ error: "panel is required — type tvdeluxe or lion. No silent default: the panel choice drives credits and the Ryan/Mark split." });
       if (panel === "lion" && !lionKey()) return res.status(400).json({ error: "LION_API_KEY is not set in the Render env — create an API key in the Lion panel (Developer > API Keys), set it on Render, then redeploy." });
       if (panel === "tvdeluxe" && !panelKey()) return res.status(400).json({ error: "TVPLUS_API_KEY is not set in the Render env — add it, then redeploy." });
       if (c.provisioned_at) return res.status(400).json({ error: "already provisioned — use Renew line for the next cycle" });

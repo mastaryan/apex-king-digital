@@ -2434,9 +2434,10 @@ function mrtvListClick(ev){
   }
   if (provB) {
     var tvs = ev.target.getAttribute('data-tv-tvs') || '1';
-    var panelChoice = prompt('Mark paid & provision for ' + ev.target.getAttribute('data-tv-name') + ' (' + tvs + ' line(s)). Which panel? Type tvdeluxe or lion.', 'tvdeluxe');
+    var panelChoice = prompt('Mark paid & provision for ' + ev.target.getAttribute('data-tv-name') + ' (' + tvs + ' line(s)).\n\nWhich panel credits are being used? This drives the Ryan/Mark split.\nType exactly: tvdeluxe  OR  lion', '');
     if (panelChoice === null) return;
-    panelChoice = String(panelChoice).trim().toLowerCase() === 'lion' ? 'lion' : 'tvdeluxe';
+    panelChoice = String(panelChoice).trim().toLowerCase();
+    if (panelChoice !== 'lion' && panelChoice !== 'tvdeluxe') { alert('Provision cancelled — you must type tvdeluxe or lion. No default, no lines created.'); return; }
     api('/api/mrtv/customers/' + provB + '/provision', { method: 'POST', body: JSON.stringify({ panel: panelChoice }) }).then(function(r){
       if (!r.ok) {
         if (r.j && r.j.manual) { alert('Manual provisioning needed: ' + r.j.reason); loadMrtv(); return; }
