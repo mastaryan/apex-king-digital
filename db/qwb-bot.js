@@ -150,6 +150,7 @@ function threadOptions(message) {
 const ORDER_EVENTS = new Set([
   "order.placed", "order.proof_uploaded", "order.payment_confirmed",
   "order.shipped", "order.cancelled", "order.delivery_problem", "order.approval_stale",
+  "order.high_value_proof",
 ]);
 const SUPPORT_EVENTS = new Set(["support.ticket_created", "support.ticket_reply"]);
 function httpUrl(value) {
@@ -173,7 +174,53 @@ async function tgStaff(ev, text) {
   await tgSend(chatId, text, staffOptions(ev)).catch((e) => console.error("qwb staff send:", e.message));
 }
 
+function money(ev, ...fields) {
+  for (const f of fields) {
+    if (ev[f] != null && ev[f] !== "") return `$${ev[f]} ${ev.currency || "USD"}`;
+  }
+  return "";
+}
+function cartItemsText(ev) {
+  const items = ev.items || ev.cart_items;
+  if (Array.isArray(items) && items.length) {
+    const names = items.map((i) => {
+      if (typeof i === "string") return i;
+      const name = i.name || i.product || i.title || i.sku || "item";
+      const qty = i.quantity || i.qty;
+      return qty ? `${name} ×${qty}` : name;
+    });
+    return names.join(", ");
+  }
+  const count = ev.item_count ?? ev.items_count ?? ev.cart_item_count;
+  if (count != null) return `${count} item${Number(count) === 1 ? "" : "s"}`;
+  return "";
+}
+function warehouseLine(ev) {
+  const flag = flagFor(ev);
+  if (ev.warehouse) return `Warehouse: ${flag ? flag + " " : ""}${ev.warehouse}`;
+  return flag ? `Warehouse: ${flag}` : "";
+}
+
 function staffText(ev) {
+  if (ev.event === "cart.abandoned") {
+    const out = ["🛒 Cart abandoned"];
+    const wh = warehouseLine(ev); if (wh) out.push(wh);
+    const total = money(ev, "cart_total", "total", "amount");
+    if (total) out.push(`Cart total: ${total}`);
+    const items = cartItemsText(ev);
+    if (items) out.push(`Items: ${items}`);
+    if (ev.customer_name) out.push(`Customer: ${ev.customer_name}`);
+    return out.join("\n");
+  }
+  if (ev.event === "order.high_value_proof") {
+    const out = ["💰 High-value payment proof received"];
+    const id = ev.order_id ?? ev.order_number;
+    if (id != null && id !== "") out.push(`Order: ${id}`);
+    const amount = money(ev, "amount", "total");
+    if (amount) out.push(`Amount: ${amount}`);
+    const wh = warehouseLine(ev); if (wh) out.push(wh);
+    return out.join("\n");
+  }
   if (SUPPORT_EVENTS.has(ev.event)) {
     const out = [ev.event === "support.ticket_reply" ? "🎫 Support ticket reply" : "🎫 New support ticket"];
     if (ev.topic) out.push(`Topic: ${ev.topic}`);
@@ -239,7 +286,75 @@ async function nudgeTgFor(ev) {
   return linkTgFor(ev?.customer_id);
 }
 
+// Dec 29 events. cart.abandoned (~1h and ~24h after leaving):
+// staff alert + DM reminder to the linked customer with cart link.
+function cartReminderText(ev) {
+  const url = httpUrl(ev?.cart_url) || httpUrl(ev?.checkout_url) || httpUrl(ev?.url)
+    || (siteBase() ? `${siteBase()}/cart` : "");
+  if (!url) return null;
+  const total = money(ev, "cart_total", "total", "amount");
+  const items = cartItemsText(ev);
+  let text = "🛒 You left something in your QWB cart";
+  if (items) text += ` (${items})`;
+  if (total) text += ` — ${total}`;
+  text += `.\nPick up where you left off: ${url}`;
+  return text;
+}
+
+// payment_request.expiry_warning (halfway + near end of window):
+// DM only, exact time remaining from the payload, plain wording.
+function timeRemainingText(ev) {
+  for (const f of ["time_remaining", "expires_in", "remaining", "time_left"]) {
+    if (typeof ev?.[f] === "string" && ev[f].trim()) return ev[f].trim();
+  }
+  const minutes = ev?.minutes_remaining ?? ev?.remaining_minutes;
+  if (minutes != null && Number.isFinite(Number(minutes))) {
+    const m = Math.round(Number(minutes));
+    if (m < 60) return `${m} minute${m === 1 ? "" : "s"}`;
+    const h = Math.floor(m / 60), r = m % 60;
+    return `${h} hour${h === 1 ? "" : "s"}${r ? ` ${r} minute${r === 1 ? "" : "s"}` : ""}`;
+  }
+  const hours = ev?.hours_remaining ?? ev?.remaining_hours;
+  if (hours != null && Number.isFinite(Number(hours))) {
+    const h = Number(hours);
+    return `${h} hour${h === 1 ? "" : "s"}`;
+  }
+  return "";
+}
+function expiryWarningText(ev) {
+  const url = httpUrl(ev?.status_url) || httpUrl(ev?.status_page_url)
+    || httpUrl(ev?.pay_url) || httpUrl(ev?.url);
+  const left = timeRemainingText(ev);
+  let text = left
+    ? `⏳ Your QWB payment window is closing — you have ${left} left to finish your payment.`
+    : "⏳ Your QWB payment window is closing soon — please finish your payment.";
+  if (url) text += `\nCheck your payment status here: ${url}`;
+  return text;
+}
+
+async function customerDm(ev, text, label) {
+  if (!customerAlertsOn()) { console.log(`qwb ${label} DM skipped: customer alerts off`); return; }
+  if (!text) { console.log(`qwb ${label} DM skipped: no text/link in payload`); return; }
+  const tgId = await nudgeTgFor(ev);
+  if (!tgId) { console.log(`qwb ${label} DM skipped: no telegram id (unlinked customer)`); return; }
+  await tgSend(tgId, text).catch((e) => console.error(`qwb ${label} DM:`, e.message));
+}
+
 async function processOrderEvent(ev) {
+  if (ev.event === "cart.abandoned") {
+    await tgStaff(ev, staffText(ev));
+    await customerDm(ev, cartReminderText(ev), "cart.abandoned");
+    return;
+  }
+  if (ev.event === "payment_request.expiry_warning") {
+    await customerDm(ev, expiryWarningText(ev), "payment_request.expiry_warning");
+    return;
+  }
+  if (ev.event === "order.high_value_proof") {
+    // Staff only. No customer DM, nothing sent as Lynn.
+    await tgStaff(ev, staffText(ev));
+    return;
+  }
   if (ev.event === "payment_request.nudge") {
     if (!customerAlertsOn()) return;
     const text = nudgeText(ev);
@@ -655,6 +770,17 @@ function noUsernameRestricted(message, allowPhotoVideo = false) {
   return false;
 }
 
+// @dapengsupplybot mention (Dec 29): delete + ban on first mention,
+// including comma/dot/space variants (dapeng,supplybot etc.).
+// Admins, bots, Ryan exempt; AU WAREHOUSE topic 13 exempt entirely.
+const DAPENG_RE = /@?dapeng[\s.,_-]*supplybot/i;
+function mentionsDapeng(message) {
+  const texts = [message.text, message.caption].filter(Boolean);
+  if (texts.some((t) => DAPENG_RE.test(t))) return true;
+  const ents = [...(message.entities || []), ...(message.caption_entities || [])];
+  return ents.some((e) => DAPENG_RE.test(e.url || "") || (e.user && DAPENG_RE.test(e.user.username || "")));
+}
+
 const SERVICE_FIELDS = ["left_chat_member", "pinned_message", "new_chat_title",
   "new_chat_photo", "delete_chat_photo", "group_chat_created",
   "supergroup_chat_created", "channel_chat_created", "forum_topic_created",
@@ -699,7 +825,9 @@ async function moderateGroupMessage(message) {
   const mention = inMain ? mentionAnalysis(message) : { repeated: false, pitch: [] };
   const inReview = inMain && message.message_thread_id === CUSTOMER_REVIEW_THREAD_ID;
   const noUsername = inMain && !message.from?.username && noUsernameRestricted(message, inReview);
-  let banRule = tier === 1 ? "pdfhost link"
+  const dapeng = inMain && mentionsDapeng(message);
+  let banRule = dapeng ? "@dapengsupplybot mention"
+    : tier === 1 ? "pdfhost link"
     : forum ? "forum/community promo"
     : mention.repeated ? "mention spam (repeated @handle)" : null;
   if (!banRule && !mention.pitch.length && !noUsername && tier !== 2) return false;
@@ -721,7 +849,7 @@ async function moderateGroupMessage(message) {
       banned = true;
     } catch (e) { console.error("qwb spam ban:", e.message); }
     await logGuardBan(message, banRule, banned);
-    if (banned) {
+    if (banned && banRule !== "@dapengsupplybot mention") {
       await tgSend(message.chat.id, PDFHOST_NOTICE, threadOptions(message)).catch(() => {});
     }
   } else {
@@ -843,5 +971,6 @@ module.exports = {
   AU_ALERTS_CHAT_ID, UK_ALERTS_CHAT_ID, isForumPromo, mentionAnalysis, moderateGroupMessage, noUsernameRestricted,
   WHITELISTED_USER_IDS, isWhitelisted, logGuardBan, logGuardAction, CUSTOMER_REVIEW_THREAD_ID,
   AU_WAREHOUSE_THREAD_ID, isGuardExemptTopic,
-  blacklistBan, enforceBlacklist,
+  blacklistBan, enforceBlacklist, processOrderEvent, cartReminderText,
+  expiryWarningText, timeRemainingText, mentionsDapeng,
 };
