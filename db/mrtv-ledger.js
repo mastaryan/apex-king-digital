@@ -53,6 +53,11 @@ function dollarsToCents(s) {
 function nyToday() { return new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" }); }
 function fmtC(c) { return "$" + (c / 100).toFixed(2); }
 function fmtSignedC(c) { return (c < 0 ? "-$" : "+$") + (Math.abs(c) / 100).toFixed(2); }
+// Two panels since 2026-12-28: tvdeluxe (12cr/yr) and lion (1cr/yr).
+// Existing events have no panel field and default to tvdeluxe.
+function panelOf(p) { return (p && p.panel) === "lion" ? "lion" : "tvdeluxe"; }
+function creditKey(panel) { return panel === "lion" ? "lionCredits" : "credits"; }
+function numCredits(v) { const n = Number(v); return Number.isFinite(n) ? Math.round(n * 10) / 10 : 0; }
 
 // Pure: replay events -> { state, effects }.
 // effects[id] = per-event deltas {markC, ryanC, credits, markEarnedC, ryanEarnedC, markPaidC, ryanPaidC, lifetimeGrossC}.
@@ -61,14 +66,15 @@ function computeLedger(events) {
   const evs = [...(events || [])].sort((a, b) =>
     (new Date(a.created_at || 0) - new Date(b.created_at || 0)) ||
     ((a.seq || 0) - (b.seq || 0)) || (a.id < b.id ? -1 : 1));
-  const st = { lifetimeGrossC: 0, markOwedC: 0, ryanOwedC: 0, credits: 0, markEarnedC: 0, ryanEarnedC: 0, markPaidC: 0, ryanPaidC: 0 };
+  const st = { lifetimeGrossC: 0, markOwedC: 0, ryanOwedC: 0, credits: 0, lionCredits: 0, markEarnedC: 0, ryanEarnedC: 0, markPaidC: 0, ryanPaidC: 0 };
   const effects = {};
   for (const e of evs) {
     const before = { ...st };
     const p = e.payload || {};
     switch (e.kind) {
       case "seed":
-        st.credits = p.credits | 0;
+        st.credits = numCredits(p.credits);
+        st.lionCredits = numCredits(p.lion_credits);
         st.lifetimeGrossC = p.lifetime_gross_c | 0;
         st.markOwedC = p.mark_owed_c | 0;
         st.ryanOwedC = p.ryan_owed_c | 0;
@@ -78,12 +84,12 @@ function computeLedger(events) {
         st.ryanPaidC = p.ryan_paid_c | 0;
         break;
       case "order": {
-        const grossC = p.gross_c | 0, netC = p.net_c | 0, cr = p.credits | 0;
+        const grossC = p.gross_c | 0, netC = p.net_c | 0, cr = numCredits(p.credits);
         st.lifetimeGrossC += grossC;
-        st.credits -= cr;
+        st[creditKey(panelOf(p))] -= cr;
         if (!p.historical) {
-          // Straight 50/50 — no reserve skim (removed 2026-11-06).
-          const m = Math.floor(netC / 2);
+          // Straight 50/50, except Telegram buys: all Ryan, $0 Mark (2026-12-28).
+          const m = p.split === "ryan" ? 0 : Math.floor(netC / 2);
           st.markOwedC += m;
           st.ryanOwedC += netC - m;
           st.markEarnedC += m;
@@ -92,7 +98,7 @@ function computeLedger(events) {
         break;
       }
       case "credit_use":
-        st.credits -= p.credits | 0;
+        st[creditKey(panelOf(p))] -= numCredits(p.credits);
         break;
       case "pack": {
         // Cost splits 50/50 OUT of the owed boxes; credits are added.
@@ -102,7 +108,7 @@ function computeLedger(events) {
         const half = Math.floor(costC / 2);
         st.markOwedC -= half;
         st.ryanOwedC -= (costC - half);
-        st.credits += p.credits_added | 0;
+        st[creditKey(panelOf(p))] += numCredits(p.credits_added);
         break;
       }
       case "cashout_mark":
@@ -147,7 +153,7 @@ function computeLedger(events) {
     effects[e.id] = {
       markC: st.markOwedC - before.markOwedC,
       ryanC: st.ryanOwedC - before.ryanOwedC,
-      credits: st.credits - before.credits,
+      credits: (st.credits - before.credits) + (st.lionCredits - before.lionCredits),
       markEarnedC: st.markEarnedC - before.markEarnedC,
       ryanEarnedC: st.ryanEarnedC - before.ryanEarnedC,
       markPaidC: st.markPaidC - before.markPaidC,
@@ -177,16 +183,16 @@ function describeEvent(e, fx) {
     case "order":
       out.title = (p.customer || "Sale") + (p.date ? " · " + p.date : "");
       out.detail = "Gross " + fmtC(p.gross_c | 0) + " · fee " + fmtC(p.fee_c | 0) +
-        " · net " + fmtC(p.net_c | 0) + " · " + (p.credits | 0) + " credits" +
+        " · net " + fmtC(p.net_c | 0) + " · " + numCredits(p.credits) + " " + panelOf(p) + " credits" + (p.split === "ryan" ? " · all Ryan (Telegram)" : "") +
         (p.plan ? " · " + p.plan : "") + (p.historical ? " · pre-tracker" : "") + split;
       break;
     case "credit_use":
-      out.title = "Credit use · " + (p.credits | 0) + " credits";
+      out.title = "Credit use · " + numCredits(p.credits) + " " + panelOf(p) + " credits";
       out.detail = e.note || p.note || "";
       break;
     case "pack": {
       const costC = p.cost_c | 0, half = Math.floor(costC / 2);
-      out.title = "Pack purchase · +" + (p.credits_added | 0) + " credits";
+      out.title = "Pack purchase · +" + numCredits(p.credits_added) + " " + panelOf(p) + " credits";
       out.detail = "Cost " + fmtC(costC) + " · " + fmtC(half) + " each from Mark/Ryan owed" +
         (e.note ? " · " + e.note : "");
       break;
@@ -251,10 +257,16 @@ function mountMrtvLedger(app, authRequired) {
         const { getPanelCredits } = require("./mrtv-provision");
         panelCredits = await getPanelCredits();
       } catch (e) { console.error("panel credits (ledger):", e.message); }
+      let lionLiveCredits = null;
+      try { lionLiveCredits = await require("./mrtv-lion").getLionCredits(); } catch (e) { /* null = unknown */ }
       res.json({
         boxes: state,
         panelCredits,
         ledgerCredits: state.credits,
+        panels: {
+          tvdeluxe: { ledgerCredits: state.credits, liveCredits: panelCredits },
+          lion: { ledgerCredits: state.lionCredits, liveCredits: lionLiveCredits },
+        },
         rules: { packCostC: PACK_COST_C, creditCostC: CREDIT_COST_C, packs: PACKS },
         events: rows.slice().reverse()
           .filter((e) => e.kind !== "cashout_reserve" && e.kind !== "reserve_adjust")
@@ -277,11 +289,11 @@ function mountMrtvLedger(app, authRequired) {
       const netRaw = (b.net === undefined || b.net === "") ? null : dollarsToCents(b.net);
       const netC = netRaw === null ? grossC - feeC : netRaw;
       if (netC < 0) return res.status(400).json({ error: "net can't be negative" });
-      const credits = parseInt(b.credits, 10);
-      if (!Number.isInteger(credits) || credits < 0 || credits > 100000)
-        return res.status(400).json({ error: "credits must be a whole number" });
+      const credits = numCredits(b.credits);
+      if (!(credits >= 0) || credits > 100000)
+        return res.status(400).json({ error: "credits must be a number" });
       const date = /^\d{4}-\d{2}-\d{2}$/.test(String(b.date || "")) ? b.date : nyToday();
-      const payload = { customer, date, gross_c: grossC, fee_c: feeC, net_c: netC, credits, plan: cleanStr(b.plan, 60) };
+      const payload = { customer, date, gross_c: grossC, fee_c: feeC, net_c: netC, credits, plan: cleanStr(b.plan, 60), panel: panelOf(b), split: b.split === 'ryan' || b.source === 'telegram' ? 'ryan' : '50/50', source: cleanStr(b.source, 40) || null };
       const { rows } = await getPool().query(
         "INSERT INTO mrtv_ledger_events (kind, payload, note) VALUES ('order', $1::jsonb, $2) RETURNING id",
         [JSON.stringify(payload), cleanStr(b.note, 300)]);
@@ -305,12 +317,12 @@ function mountMrtvLedger(app, authRequired) {
     try {
       if (needPg(req, res)) return;
       const b = req.body || {};
-      const creditsAdded = parseInt(b.credits_added, 10);
-      if (!Number.isInteger(creditsAdded) || creditsAdded <= 0 || creditsAdded > 100000)
-        return res.status(400).json({ error: "credits added must be a positive whole number" });
+      const creditsAdded = numCredits(b.credits_added);
+      if (!(creditsAdded > 0) || creditsAdded > 100000)
+        return res.status(400).json({ error: "credits added must be a positive number" });
       const costC = dollarsToCents(b.cost === undefined || b.cost === "" ? "150" : b.cost);
       if (costC === null) return res.status(400).json({ error: "cost must be a number" });
-      const payload = { credits_added: creditsAdded, cost_c: costC };
+      const payload = { credits_added: creditsAdded, cost_c: costC, panel: panelOf(b) };
       const { rows } = await getPool().query(
         "INSERT INTO mrtv_ledger_events (kind, payload, note) VALUES ('pack', $1::jsonb, $2) RETURNING id",
         [JSON.stringify(payload), cleanStr(b.note, 300) || "pack purchase"]);
@@ -323,13 +335,13 @@ function mountMrtvLedger(app, authRequired) {
     try {
       if (needPg(req, res)) return;
       const b = req.body || {};
-      const credits = parseInt(b.credits, 10);
-      if (!Number.isInteger(credits) || credits <= 0 || credits > 100000)
-        return res.status(400).json({ error: "credits must be a positive whole number" });
+      const credits = numCredits(b.credits);
+      if (!(credits > 0) || credits > 100000)
+        return res.status(400).json({ error: "credits must be a positive number" });
       const note = cleanStr(b.note, 300) || "credit use";
       const { rows } = await getPool().query(
         "INSERT INTO mrtv_ledger_events (kind, payload, note) VALUES ('credit_use', $1::jsonb, $2) RETURNING id",
-        [JSON.stringify({ credits }), note]);
+        [JSON.stringify({ credits, panel: panelOf(b) }), note]);
       res.json({ ok: true, id: rows[0].id });
     } catch (e) { res.status(500).json({ error: String(e.message || e).slice(0, 300) }); }
   });
@@ -423,4 +435,4 @@ function mountMrtvLedger(app, authRequired) {
   });
 }
 
-module.exports = { mountMrtvLedger, computeLedger, describeEvent, PACK_COST_C, CREDIT_COST_C, PACKS };
+module.exports = { mountMrtvLedger, computeLedger, describeEvent, panelOf, PACK_COST_C, CREDIT_COST_C, PACKS };

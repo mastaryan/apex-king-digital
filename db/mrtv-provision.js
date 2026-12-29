@@ -27,6 +27,7 @@
 "use strict";
 
 const { getPool, pgEnabled } = require("./pg");
+const { LION_SERVER, lionKey, lionCreditsFor, createLionLine } = require("./mrtv-lion");
 
 const PANEL_API = "https://tvpluspanel.ru/api/api.php";
 const PACK_USA_ADULT = 36929;
@@ -415,7 +416,7 @@ function ensureEmailOptOutColumn() {
 // the provision click needs no HTTP-to-self).
 async function postLedgerOrder(o) {
   const grossC = o.grossC, feeC = o.feeC, netC = grossC - feeC;
-  const payload = { customer: o.customer, customer_id: o.customerId || null, date: o.date, gross_c: grossC, fee_c: feeC, net_c: netC, credits: o.credits, plan: o.plan };
+  const payload = { customer: o.customer, customer_id: o.customerId || null, date: o.date, gross_c: grossC, fee_c: feeC, net_c: netC, credits: o.credits, plan: o.plan, panel: o.panel === 'lion' ? 'lion' : 'tvdeluxe', split: o.split === 'ryan' ? 'ryan' : '50/50', source: o.source || null };
   // Ryan 2026-11-04: inventory sales pass reserveCredits so the $2/credit
   // reserve is earned on the credits sold even though credits=0 (panel spend
   // already booked as credit_use).
@@ -1622,12 +1623,14 @@ function mountMrtvProvision(app, authRequired) {
       const { rows } = await getPool().query("SELECT * FROM mrtv_customers WHERE id = $1", [req.params.id]);
       if (!rows.length) return res.status(404).json({ error: "customer not found" });
       const c = rows[0];
-      if (!panelKey()) return res.status(400).json({ error: "TVPLUS_API_KEY is not set in the Render env — add it, then redeploy." });
+      const panel = (req.body && req.body.panel) === "lion" ? "lion" : "tvdeluxe";
+      if (panel === "lion" && !lionKey()) return res.status(400).json({ error: "LION_API_KEY is not set in the Render env — create an API key in the Lion panel (Developer > API Keys), set it on Render, then redeploy." });
+      if (panel === "tvdeluxe" && !panelKey()) return res.status(400).json({ error: "TVPLUS_API_KEY is not set in the Render env — add it, then redeploy." });
       if (c.provisioned_at) return res.status(400).json({ error: "already provisioned — use Renew line for the next cycle" });
 
       const tvs = Math.max(1, Math.min(10, c.tv_count || 1));
       const sub = c.plan === "monthly" ? 1 : 12;
-      const sel = packFor(c.package || "usa", !!c.adult_ok);
+      const sel = panel === "lion" ? { pack: null } : packFor(c.package || "usa", !!c.adult_ok);
       if (sel.flag === "custom-package") {
         const reason = "Select-countries package has no template — provision manually in the panel.";
         await getPool().query("UPDATE mrtv_customers SET needs_manual = $1 WHERE id = $2", [reason, c.id]);
@@ -1642,10 +1645,15 @@ function mountMrtvProvision(app, authRequired) {
           // country=US is undocumented (device_info shows 2-letter codes like
           // "NL"). If the panel rejects it, the provision fails loudly with
           // the panel's message and gets flagged for manual finish.
-          const d = await panelCall({ action: "new", type: "m3u", sub: String(sub), pack: String(pack), note: c.name, country: "US" });
-          const creds = credsFromNewResponse(d);
-          if (!creds) throw new Error("panel returned no credentials (saw: " + JSON.stringify(d).slice(0, 160) + ")");
-          lines.push({ tv: i + 1, type: "m3u", sub: sub, pack: pack, username: creds.username, password: creds.password, user_id: d.user_id || null, demo: false, server: lineServer(), created_at: new Date().toISOString() });
+          if (panel === "lion") {
+            const creds = await createLionLine({ name: c.name, plan: c.plan, adultOk: !!c.adult_ok });
+            lines.push({ tv: i + 1, type: "m3u", sub: sub, pack: null, panel: "lion", username: creds.username, password: creds.password, user_id: creds.id || null, demo: false, server: LION_SERVER, created_at: new Date().toISOString() });
+          } else {
+            const d = await panelCall({ action: "new", type: "m3u", sub: String(sub), pack: String(pack), note: c.name, country: "US" });
+            const creds = credsFromNewResponse(d);
+            if (!creds) throw new Error("panel returned no credentials (saw: " + JSON.stringify(d).slice(0, 160) + ")");
+            lines.push({ tv: i + 1, type: "m3u", sub: sub, pack: pack, panel: "tvdeluxe", username: creds.username, password: creds.password, user_id: d.user_id || null, demo: false, server: lineServer(), created_at: new Date().toISOString() });
+          }
         } catch (e) {
           const reason = "Panel create failed on TV " + (i + 1) + " of " + tvs + ": " + e.message + " — finish by hand in the panel.";
           await getPool().query("UPDATE mrtv_customers SET lines = $1::jsonb, needs_manual = $2 WHERE id = $3",
@@ -1666,7 +1674,7 @@ function mountMrtvProvision(app, authRequired) {
       if (c.email) {
         const filled = fillLoginEmail(LOGIN_TEMPLATE, {
           firstName: firstName, planDesc: planDesc, expiry: fmtLongDate(endIso),
-          tvLines: lines, serverUrl: lineServer(),
+          tvLines: lines, serverUrl: panel === 'lion' ? LION_SERVER : lineServer(),
           orderCode: orderCode,
         });
         const ml = mailer();
@@ -1704,7 +1712,10 @@ function mountMrtvProvision(app, authRequired) {
         const feeC = String(c.payment_method || "").toLowerCase().indexOf("crypto") >= 0 ? 0 : Math.round(grossC * 0.0275);
         await postLedgerOrder({
           customer: c.name, customerId: c.id, date: nyToday(), grossC: grossC, feeC: feeC,
-          credits: tvs * sub, plan: c.plan, note: "Provisioned sale (auto) — " + orderCode,
+          credits: panel === "lion" ? lionCreditsFor(c.plan, tvs) : tvs * sub,
+          plan: c.plan, panel: panel, source: c.source || null,
+          split: c.source === "telegram" ? "ryan" : "50/50",
+          note: "Provisioned sale (auto, " + panel + ") — " + orderCode,
         });
         await getPool().query("UPDATE mrtv_customers SET ledger_posted_for = $1 WHERE id = $2", [endKey, c.id]);
         ledgerPosted = true;
@@ -1730,7 +1741,7 @@ function mountMrtvProvision(app, authRequired) {
         if (!dm.ok && !dm.skipped) console.error("[mrtv] provision DM failed:", dm.error || "unknown");
       }
       res.json({
-        ok: true, tvs: tvs,
+        ok: true, tvs: tvs, panel: panel,
         lines: lines.map((l) => ({ tv: l.tv, username: l.username, password: l.password })),
         emailSent: emailSent, tgDmSent: tgDmSent, ledgerPosted: ledgerPosted,
         needsManual: needsManual || null, orderCode: orderCode,

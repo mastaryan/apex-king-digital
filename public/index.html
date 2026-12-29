@@ -2095,7 +2095,10 @@ function loadLedger(){
       '</strong> — plus <strong>' + (panelCr === null ? '—' : panelCr + ' credits') +
       '</strong> sitting in the panel. What\'s owed is <strong>' + cash + ' ÷ 2 = ' + each + ' each</strong>. The credits are worth <strong>' +
       (creditValC === null ? '—' : tvMoney(creditValC)) +
-      '</strong> at cost, but that value is tracked separately and is <span class="never">never</span> counted in what\'s owed.</p></div>';
+      '</strong> at cost, but that value is tracked separately and is <span class="never">never</span> counted in what\'s owed.</p>' +
+      '<p>TVDeluxe credits: <strong>' + (panelCr === null ? 'unknown' : panelCr) + '</strong> live (' + ledgerCr + ' in ledger) · Lion credits: <strong>' +
+      ((r.j.panels && r.j.panels.lion && r.j.panels.lion.liveCredits !== null && r.j.panels.lion.liveCredits !== undefined) ? r.j.panels.lion.liveCredits : 'unknown') +
+      '</strong> live (' + ((r.j.panels && r.j.panels.lion) ? r.j.panels.lion.ledgerCredits : 0) + ' in ledger)</p></div>';
     // --- Panels ---
     var pct = function(paid, earned){ return earned > 0 ? Math.max(0, Math.min(100, Math.round(paid / earned * 100))) : 0; };
     var partnerPanel = function(label, owedC, paidC, earnedC, who){
@@ -2407,13 +2410,15 @@ function mrtvListClick(ev){
   }
   if (provB) {
     var tvs = ev.target.getAttribute('data-tv-tvs') || '1';
-    if (!confirm('Mark paid & provision for ' + ev.target.getAttribute('data-tv-name') + '? Creates ' + tvs + ' panel line(s), sends the login email, and posts the ledger entry.')) return;
-    api('/api/mrtv/customers/' + provB + '/provision', { method: 'POST' }).then(function(r){
+    var panelChoice = prompt('Mark paid & provision for ' + ev.target.getAttribute('data-tv-name') + ' (' + tvs + ' line(s)). Which panel? Type tvdeluxe or lion.', 'tvdeluxe');
+    if (panelChoice === null) return;
+    panelChoice = String(panelChoice).trim().toLowerCase() === 'lion' ? 'lion' : 'tvdeluxe';
+    api('/api/mrtv/customers/' + provB + '/provision', { method: 'POST', body: JSON.stringify({ panel: panelChoice }) }).then(function(r){
       if (!r.ok) {
         if (r.j && r.j.manual) { alert('Manual provisioning needed: ' + r.j.reason); loadMrtv(); return; }
         alert('Failed: ' + ((r.j && (r.j.error || r.j.reason)) || 'unknown error')); return;
       }
-      var msg = 'Provisioned ' + r.j.tvs + ' line(s). Email ' + (r.j.emailSent ? 'sent' : 'NOT sent') + '. Ledger ' + (r.j.ledgerPosted ? 'posted' : 'not posted') + '.';
+      var msg = 'Provisioned ' + r.j.tvs + ' line(s) on ' + (r.j.panel || 'tvdeluxe') + '. Email ' + (r.j.emailSent ? 'sent' : 'NOT sent') + '. Ledger ' + (r.j.ledgerPosted ? 'posted' : 'not posted') + '.';
       if (r.j.needsManual) msg += '\n\nNeeds manual: ' + r.j.needsManual;
       alert(msg);
       loadMrtv(); loadHome();

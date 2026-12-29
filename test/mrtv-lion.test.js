@@ -1,0 +1,27 @@
+"use strict";
+const assert = require("assert");
+const { lionCreditsFor, pickUsaBouquets, credsFromLionResponse, LION_SERVER } = require("../db/mrtv-lion");
+const { computeLedger } = require("../db/mrtv-ledger");
+
+assert.strictEqual(LION_SERVER, "http://line.liondnscloud.ru");
+assert.strictEqual(lionCreditsFor("yearly", 3), 3);
+assert.strictEqual(lionCreditsFor("monthly", 3), 0.3);
+assert.deepStrictEqual(pickUsaBouquets([{id:1,name:"LIVE TV - USA"},{id:2,name:"UK"},{id:3,name:"ADULT +18"}], false), [1]);
+assert.deepStrictEqual(pickUsaBouquets({data:[{id:1,name:"US | SPORTS"},{id:3,name:"ADULTS"}]}, true), [1,3]);
+assert.deepStrictEqual(credsFromLionResponse({data:{username:"u1",password:"p1",id:9}}), {username:"u1",password:"p1",id:9});
+assert.strictEqual(credsFromLionResponse({data:{m3u_url:"http://x/get.php?username=u2&password=p2"}}).username, "u2");
+
+// Ledger: old events default tvdeluxe; lion credits separate; telegram all Ryan.
+const ev = (id, kind, payload, day) => ({ id, kind, payload, created_at: "2026-12-" + day + "T00:00:00Z", seq: Number(day) });
+const { state } = computeLedger([
+  ev("1","seed",{credits:13,lifetime_gross_c:0},"01"),
+  ev("2","pack",{credits_added:12,cost_c:25000,panel:"lion"},"02"),
+  ev("3","order",{gross_c:12500,net_c:12156,credits:3,panel:"lion",split:"ryan",source:"telegram"},"03"),
+  ev("4","order",{gross_c:8000,net_c:7780,credits:12},"04"),
+  ev("5","credit_use",{credits:0.1,panel:"lion"},"05"),
+]);
+assert.strictEqual(state.credits, 1);          // 13 - 12 tvdeluxe
+assert.strictEqual(state.lionCredits, 8.9);    // 12 - 3 - 0.1
+assert.strictEqual(state.markOwedC, -12500 + 3890); // pack half out, telegram $0, normal half
+assert.strictEqual(state.ryanOwedC, -12500 + 12156 + 3890);
+console.log("mrtv-lion tests passed");
