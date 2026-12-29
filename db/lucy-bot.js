@@ -219,6 +219,7 @@ async function tgSend(chatId, text, options = {}) {
 const ORDER_EVENTS = new Set([
   "order.placed", "order.proof_uploaded", "order.payment_confirmed",
   "order.cancelled", "order.shipped", "order.approval_stale",
+  "proof_received", "order.proof_received", "human_touch",
 ]);
 const SUPPORT_EVENTS = new Set(["support.ticket_created", "support.ticket_reply"]);
 function staffOptions(ev) {
@@ -265,6 +266,33 @@ function staffText(ev) {
     if (ev.hours_waiting != null) out.push(`Proof received ${ev.hours_waiting} hour${ev.hours_waiting === 1 ? "" : "s"} ago. Please approve it in the backend.`);
     return out.join("\n");
   }
+  if (ev.event === "proof_received" || ev.event === "order.proof_received") {
+    if (ev.alert_text) return String(ev.alert_text);
+    const out = ["📸 Payment proof received — waiting manual check"];
+    if (ev.order_number) out.push(`Order: ${ev.order_number}`);
+    else if (ev.request_number) out.push(`Request: ${ev.request_number}`);
+    if (ev.customer_name) out.push(`Customer: ${ev.customer_name}`);
+    if (ev.total != null) out.push(`Total: $${ev.total} ${ev.currency || "USD"}`);
+    out.push("Please check and confirm it in the backend.");
+    return out.join("\n");
+  }
+  if (ev.event === "human_touch") {
+    if (ev.alert_text && !(ev.suggested_message || ev.draft_text || ev.personal_message)) return String(ev.alert_text);
+    const out = [ev.alert_text ? String(ev.alert_text) : "🤝 Human touch needed — $1,000+ request"];
+    if (!ev.alert_text) {
+      if (ev.request_number) out.push(`Request: ${ev.request_number}`);
+      else if (ev.order_number) out.push(`Order: ${ev.order_number}`);
+      if (ev.customer_name) out.push(`Customer: ${ev.customer_name}`);
+      if (ev.total != null) out.push(`Total: $${ev.total} ${ev.currency || "USD"}`);
+    }
+    const draft = ev.suggested_message || ev.draft_text || ev.personal_message ||
+      `Hi${ev.customer_name ? ` ${ev.customer_name}` : ""}, this is Lucy from GLP. Thanks for your order — I wanted to reach out personally and make sure everything goes smoothly. If you need anything at all, just reply here.`;
+    out.push("", "Ready-to-send message (copy, edit, send it yourself — never auto-sent):", String(draft));
+    return out.join("\n");
+  }
+  // Any other event carrying a site-composed alert line uses it as the body,
+  // so new events never show the raw event name.
+  if (ev.alert_text) return String(ev.alert_text);
   const lines = {
     "order.placed": "🧾 New order placed",
     "order.proof_uploaded": "📸 Payment proof uploaded",
@@ -280,7 +308,8 @@ function staffText(ev) {
 }
 
 function customerText(ev) {
-  const n = ev.order_number ? ` ${ev.order_number}` : "";
+  const n = ev.order_number ? ` ${ev.order_number}` : ev.request_number ? ` ${ev.request_number}` : "";
+  if (ev.event === "proof_received" || ev.event === "order.proof_received") return `✅ Proof received for your order${n}. We're checking it manually and will confirm shortly.`;
   if (ev.event === "order.payment_confirmed") return `✅ Payment confirmed for your order${n}. We'll update you when it ships.`;
   if (ev.event === "order.cancelled") return `❌ Your order${n} was cancelled.`;
   if (ev.event === "order.shipped") return `📦 Your order${n} has shipped.${ev.tracking_number ? `\nTracking: ${ev.tracking_number}` : ""}`;
@@ -306,16 +335,45 @@ function nudgeOptions(ev) {
   } catch { return {}; }
 }
 
+// Payment-window expiry warning: private customer DM only, like the nudge.
+function expiryText(ev) {
+  if (ev.alert_text) return String(ev.alert_text);
+  const req = ev.request_number ? ` ${ev.request_number}` : ev.order_number ? ` ${ev.order_number}` : "";
+  const total = ev.total != null ? ` ($${ev.total} ${ev.currency || "USD"})` : "";
+  let left = "";
+  if (ev.time_left) left = ` About ${ev.time_left} left.`;
+  else if (ev.minutes_left != null) left = ` About ${ev.minutes_left} minute${ev.minutes_left === 1 ? "" : "s"} left.`;
+  else if (ev.hours_left != null) left = ` About ${ev.hours_left} hour${ev.hours_left === 1 ? "" : "s"} left.`;
+  else if (ev.expires_in) left = ` About ${ev.expires_in} left.`;
+  return `⏳ Your payment window for request${req}${total} is closing.${left}\nUpload your payment proof before it expires to place your order.`;
+}
+
+function expiryOptions(ev) {
+  try {
+    const url = new URL(String(ev.status_url || ev.pay_url || ev.url || ""));
+    if (!["http:", "https:"].includes(url.protocol)) return {};
+    return { reply_markup: { inline_keyboard: [[{ text: ev.status_url ? "View status" : "Pay now", url: url.toString() }]] } };
+  } catch { return {}; }
+}
+
+async function dmCustomer(ev, text, options = {}) {
+  const tgId = ev.telegram_id || await linkTgFor(ev.customer_id);
+  if (tgId) await tgSend(tgId, text, options).catch(() => {});
+}
+
 async function processOrderEvent(ev) {
   if (ev.event === "payment_request.nudge") {
     if (ev.telegram_id) await tgSend(ev.telegram_id, nudgeText(ev), nudgeOptions(ev)).catch(() => {});
     return;
   }
+  if (ev.event === "payment_request.expiry_warning") {
+    await dmCustomer(ev, expiryText(ev), expiryOptions(ev));
+    return;
+  }
   await tgStaff(staffText(ev), staffOptions(ev));
   const text = customerText(ev);
   if (!text) return;
-  const tgId = await linkTgFor(ev.customer_id);
-  if (tgId) await tgSend(tgId, text).catch((e) => console.error("lucy customer DM:", e.message));
+  await dmCustomer(ev, text);
 }
 
 function nextDrawText() {
@@ -737,6 +795,6 @@ function mountLucyBot(app) {
 
 module.exports = {
   mountLucyBot, beijingParts, prizeForWeekday, pickWinner, timingSafeEqualStr,
-  staffText, staffOptions, customerText, nudgeText, nudgeOptions, trackOrderText, nextDrawText, filterTgRoster, isDiscordEligible, slotFrame, tgMention, TG_ROUTE, ORDERS_ROUTE,
+  staffText, staffOptions, customerText, nudgeText, nudgeOptions, expiryText, expiryOptions, trackOrderText, nextDrawText, filterTgRoster, isDiscordEligible, slotFrame, tgMention, TG_ROUTE, ORDERS_ROUTE,
   handleChatMember, blacklistBan, enforceBlacklist, mentionsSpam, spamGuard,
 };
