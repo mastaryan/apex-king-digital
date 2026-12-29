@@ -261,20 +261,20 @@ pre.report{white-space:pre-wrap;word-break:break-word;background:#0e0e11;border:
 .tv-action-card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px}
 .tv-action-card h2{margin:0;font-size:18px;font-weight:750;letter-spacing:-.01em}
 .tv-action-card .desc{margin:5px 0 16px;color:var(--dim);font-size:14px}
-.tv-pack-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
-.tv-pack-btn{background:#1b1b20;border:1px solid #2e2e36;color:var(--silver);border-radius:11px;padding:14px 10px 12px;text-align:center;position:relative;font-family:inherit;cursor:pointer}
+.tv-pack-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:8px}.tv-pack-grid.single{grid-template-columns:minmax(0,1fr)}
+.tv-pack-btn{min-width:0;background:#1b1b20;border:1px solid #2e2e36;color:var(--silver);border-radius:11px;padding:16px 8px 14px;text-align:center;position:relative;font-family:inherit;cursor:pointer}
 .tv-pack-btn:hover{border-color:var(--green);background:rgba(52,209,123,.07)}
 .tv-pack-btn:active{transform:scale(.98)}
 .tv-pack-btn .cr{display:block;font-size:21px;font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 .tv-pack-btn .cr small{font-size:13px;font-weight:600;color:var(--dim)}
 .tv-pack-btn .pr{display:block;margin-top:3px;color:var(--green);font-weight:700;font-size:15px;font-variant-numeric:tabular-nums}
-.tv-pack-btn .per{display:block;margin-top:2px;color:var(--dim);font-size:12px;font-variant-numeric:tabular-nums}
+.tv-pack-btn .per{display:block;margin-top:4px;color:var(--dim);font-size:11.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .tv-pack-btn .tag{position:absolute;top:-9px;right:10px;font-size:10.5px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;background:var(--gold);color:#14100a;padding:2px 7px;border-radius:99px}
-.tv-use-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
-.tv-use-btn{background:#1b1b20;border:1px solid #2e2e36;color:var(--silver);border-radius:11px;padding:12px 8px 11px;text-align:center;font-family:inherit;cursor:pointer}
+.tv-use-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:12px}
+.tv-use-btn{min-width:0;background:#1b1b20;border:1px solid #2e2e36;color:var(--silver);border-radius:11px;padding:12px 8px 11px;text-align:center;font-family:inherit;cursor:pointer}
 .tv-use-btn:hover{border-color:var(--blue);background:rgba(125,184,255,.07)}
 .tv-use-btn:active{transform:scale(.98)}
-.tv-use-btn .nm{display:block;font-size:15px;font-weight:700}
+.tv-use-btn .nm{display:block;font-size:15px;font-weight:700;white-space:nowrap}.tv-use-btn .sub{display:block;margin-top:2px;color:var(--dim);font-size:12px;white-space:nowrap}
 .tv-use-btn .amt{display:block;margin-top:2px;color:var(--blue);font-weight:700;font-size:14px;font-variant-numeric:tabular-nums}
 .tv-custom-row{display:flex;gap:10px;margin-top:12px}
 .tv-custom-input{flex:1;min-width:0;background:#101014;border:1px solid #2e2e36;color:var(--silver);border-radius:10px;padding:11px 13px;font-size:15px;font-variant-numeric:tabular-nums;font-family:inherit}
@@ -441,7 +441,8 @@ pre.report{white-space:pre-wrap;word-break:break-word;background:#0e0e11;border:
     <div class="tv-actions">
       <section class="tv-action-card" aria-label="Record a pack purchase">
         <h2>Record a pack purchase</h2>
-        <p class="desc">Bought credits? Tap the pack under the right provider — credits land on that provider's balance above.</p><h3 style="margin:10px 0 6px">TVDeluxe</h3>
+        <p class="desc">Bought credits? Tap the pack under the right provider — credits land on that provider's balance above.</p>
+        <h3 style="margin:4px 0 2px;font-size:15px">TVDeluxe</h3>
         <div class="tv-pack-grid">
           <button type="button" class="tv-pack-btn" data-pack-credits="120" data-pack-panel="tvdeluxe" data-pack-provider="TVDeluxe" data-pack-cost="150">
             <span class="cr">120 <small>credits</small></span>
@@ -460,12 +461,12 @@ pre.report{white-space:pre-wrap;word-break:break-word;background:#0e0e11;border:
             <span class="per">$1.10 / credit</span>
           </button>
         </div>
-        <h3 style="margin:14px 0 6px">StreamHut</h3>
-        <div class="tv-pack-grid">
+        <h3 style="margin:20px 0 2px;font-size:15px">StreamHut</h3>
+        <div class="tv-pack-grid single">
           <button type="button" class="tv-pack-btn" data-pack-credits="12" data-pack-cost="250" data-pack-panel="lion" data-pack-provider="StreamHut">
             <span class="cr">12 <small>credits</small></span>
             <span class="pr">$250</span>
-            <span class="per">$20.83 / credit · 1 credit = 1 yearly line</span>
+            <span class="per">$20.83 / credit · 1 credit = 1 year</span>
           </button>
         </div>
         <p class="tv-feedback" id="tv-pack-feedback" aria-live="polite"></p>
@@ -475,10 +476,10 @@ pre.report{white-space:pre-wrap;word-break:break-word;background:#0e0e11;border:
         <p class="desc">Credits spent outside a customer signup — demos, comps, and tests. Pick the provider first.</p>
         <div class="tv-custom-row"><label style="font-size:13px;color:var(--dim)">Provider</label>
         <select id="tv-use-panel" class="tv-custom-input" aria-label="Credit use provider"><option value="tvdeluxe">TVDeluxe</option><option value="lion">StreamHut</option></select></div>
-        <div class="tv-use-grid">
-          <button type="button" class="tv-use-btn" data-use-credits="1"><span class="nm">1 credit</span><span class="amt">− 1 cr</span></button>
-          <button type="button" class="tv-use-btn" data-use-credits="6"><span class="nm">6 credits</span><span class="amt">− 6 cr</span></button>
-          <button type="button" class="tv-use-btn" data-use-credits="12"><span class="nm">12 credits</span><span class="amt">− 12 cr</span></button>
+        <div class="tv-use-grid" id="tv-use-grid">
+          <button type="button" class="tv-use-btn" data-use-credits="1"><span class="nm">1 month</span><span class="amt">− 1 cr</span><span class="sub">TVDeluxe</span></button>
+          <button type="button" class="tv-use-btn" data-use-credits="6"><span class="nm">6 months</span><span class="amt">− 6 cr</span><span class="sub">TVDeluxe</span></button>
+          <button type="button" class="tv-use-btn" data-use-credits="12"><span class="nm">1 year</span><span class="amt">− 12 cr</span><span class="sub">TVDeluxe</span></button>
         </div>
         <div class="tv-custom-row">
           <input class="tv-custom-input" id="tv-use-custom" type="number" inputmode="decimal" min="0.1" step="0.1" placeholder="Custom amount (credits)" aria-label="Custom credit amount" />
@@ -2265,10 +2266,29 @@ function tvLogUse(credits, note){
     loadLedger();
   });
 }
+var TV_USE_PRESETS = {
+  tvdeluxe: [{label:'1 month', credits:1}, {label:'6 months', credits:6}, {label:'1 year', credits:12}],
+  lion: [{label:'1 month', credits:0.1}, {label:'6 months', credits:0.5}, {label:'1 year', credits:1}]
+};
+function tvRenderUseButtons(){
+  var panelEl = document.getElementById('tv-use-panel'); var panel = panelEl ? panelEl.value : 'tvdeluxe';
+  var provider = panel === 'lion' ? 'StreamHut' : 'TVDeluxe';
+  var presets = TV_USE_PRESETS[panel] || TV_USE_PRESETS.tvdeluxe;
+  Array.prototype.forEach.call(document.querySelectorAll('.tv-use-btn'), function(btn, i){
+    var preset = presets[i]; if (!preset) return;
+    btn.setAttribute('data-use-credits', String(preset.credits));
+    btn.setAttribute('data-use-label', preset.label);
+    btn.innerHTML = '<span class="nm">' + preset.label + '</span><span class="amt">− ' + preset.credits + ' cr</span><span class="sub">' + provider + '</span>';
+  });
+}
+var tvUsePanelEl = document.getElementById('tv-use-panel');
+if (tvUsePanelEl) tvUsePanelEl.addEventListener('change', tvRenderUseButtons);
+tvRenderUseButtons();
 Array.prototype.forEach.call(document.querySelectorAll('.tv-use-btn'), function(btn){
   btn.addEventListener('click', function(){
-    var cr = parseInt(btn.getAttribute('data-use-credits'), 10);
-    tvLogUse(cr, 'Quick log · ' + cr + ' credit' + (cr === 1 ? '' : 's'));
+    var cr = parseFloat(btn.getAttribute('data-use-credits'));
+    var label = btn.getAttribute('data-use-label') || '';
+    tvLogUse(cr, 'Quick log · ' + label + ' · ' + cr + ' credit' + (cr === 1 ? '' : 's'));
   });
 });
 document.getElementById('tv-use-add').addEventListener('click', function(){
