@@ -2151,6 +2151,8 @@ function loadLedger(){
       '<div class="tv-row"><span class="k">Customers</span><span class="v" id="tv-cust-count">—</span></div>' +
       '<div class="tv-row"><span class="k">Provisioned</span><span class="v" id="tv-cust-prov">—</span></div>' +
       '<div class="tv-row"><span class="k">Paid out so far</span><span class="v">' + tvMoney(paidTotal) + '</span></div>' +
+      '<div class="tv-row"><span class="k">Credits bought — TVDeluxe</span><span class="v">' + tvMoney((b.packsBought && b.packsBought.tvdeluxe || {}).costC) + '<small>' + (((b.packsBought && b.packsBought.tvdeluxe) || {}).credits || 0) + ' credits</small></span></div>' +
+      '<div class="tv-row"><span class="k">Credits bought — StreamHut</span><span class="v">' + tvMoney((b.packsBought && b.packsBought.lion || {}).costC) + '<small>' + (((b.packsBought && b.packsBought.lion) || {}).credits || 0) + ' credits</small></span></div>' +
       '</div></section>' +
       partnerPanel("Mark's share", b.markOwedC, b.markPaidC, b.markEarnedC, 'mark') +
       partnerPanel("Ryan's share", b.ryanOwedC, b.ryanPaidC, b.ryanEarnedC, 'ryan') +

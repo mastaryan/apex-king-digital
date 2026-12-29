@@ -66,7 +66,7 @@ function computeLedger(events) {
   const evs = [...(events || [])].sort((a, b) =>
     (new Date(a.created_at || 0) - new Date(b.created_at || 0)) ||
     ((a.seq || 0) - (b.seq || 0)) || (a.id < b.id ? -1 : 1));
-  const st = { lifetimeGrossC: 0, markOwedC: 0, ryanOwedC: 0, credits: 0, lionCredits: 0, markEarnedC: 0, ryanEarnedC: 0, markPaidC: 0, ryanPaidC: 0 };
+  const st = { lifetimeGrossC: 0, markOwedC: 0, ryanOwedC: 0, credits: 0, lionCredits: 0, markEarnedC: 0, ryanEarnedC: 0, markPaidC: 0, ryanPaidC: 0, packsBought: { tvdeluxe: { credits: 0, costC: 0 }, lion: { credits: 0, costC: 0 } } };
   const effects = {};
   for (const e of evs) {
     const before = { ...st };
@@ -82,6 +82,8 @@ function computeLedger(events) {
         st.ryanEarnedC = p.ryan_earned_c | 0;
         st.markPaidC = p.mark_paid_c | 0;
         st.ryanPaidC = p.ryan_paid_c | 0;
+        // Seed was the opening 120-credit TVDeluxe pack ($150, 2026-10-28).
+        st.packsBought = { tvdeluxe: { credits: numCredits(p.credits), costC: p.pack_cost_c ? (p.pack_cost_c | 0) : 15000 }, lion: { credits: 0, costC: 0 } };
         break;
       case "order": {
         const grossC = p.gross_c | 0, netC = p.net_c | 0, cr = numCredits(p.credits);
@@ -109,6 +111,8 @@ function computeLedger(events) {
         st.markOwedC -= half;
         st.ryanOwedC -= (costC - half);
         st[creditKey(panelOf(p))] += numCredits(p.credits_added);
+        if (costC > 0) st.packsBought[panelOf(p)].credits = numCredits(st.packsBought[panelOf(p)].credits + numCredits(p.credits_added));
+        if (costC > 0) st.packsBought[panelOf(p)].costC += costC;
         break;
       }
       case "cashout_mark":
