@@ -441,37 +441,47 @@ pre.report{white-space:pre-wrap;word-break:break-word;background:#0e0e11;border:
     <div class="tv-actions">
       <section class="tv-action-card" aria-label="Record a pack purchase">
         <h2>Record a pack purchase</h2>
-        <p class="desc">Bought credits from the panel provider? Tap the pack — the credits land on the balance above.</p>
+        <p class="desc">Bought credits? Tap the pack under the right provider — credits land on that provider's balance above.</p><h3 style="margin:10px 0 6px">TVDeluxe</h3>
         <div class="tv-pack-grid">
-          <button type="button" class="tv-pack-btn" data-pack-credits="120" data-pack-cost="150">
+          <button type="button" class="tv-pack-btn" data-pack-credits="120" data-pack-panel="tvdeluxe" data-pack-provider="TVDeluxe" data-pack-cost="150">
             <span class="cr">120 <small>credits</small></span>
             <span class="pr">$150</span>
             <span class="per">$1.25 / credit</span>
           </button>
-          <button type="button" class="tv-pack-btn" data-pack-credits="300" data-pack-cost="350">
+          <button type="button" class="tv-pack-btn" data-pack-credits="300" data-pack-panel="tvdeluxe" data-pack-provider="TVDeluxe" data-pack-cost="350">
             <span class="cr">300 <small>credits</small></span>
             <span class="pr">$350</span>
             <span class="per">$1.17 / credit</span>
           </button>
-          <button type="button" class="tv-pack-btn" data-pack-credits="500" data-pack-cost="550">
+          <button type="button" class="tv-pack-btn" data-pack-credits="500" data-pack-panel="tvdeluxe" data-pack-provider="TVDeluxe" data-pack-cost="550">
             <span class="tag">Best value</span>
             <span class="cr">500 <small>credits</small></span>
             <span class="pr">$550</span>
             <span class="per">$1.10 / credit</span>
           </button>
         </div>
+        <h3 style="margin:14px 0 6px">StreamHut</h3>
+        <div class="tv-pack-grid">
+          <button type="button" class="tv-pack-btn" data-pack-credits="12" data-pack-cost="250" data-pack-panel="lion" data-pack-provider="StreamHut">
+            <span class="cr">12 <small>credits</small></span>
+            <span class="pr">$250</span>
+            <span class="per">$20.83 / credit · 1 credit = 1 yearly line</span>
+          </button>
+        </div>
         <p class="tv-feedback" id="tv-pack-feedback" aria-live="polite"></p>
       </section>
       <section class="tv-action-card" aria-label="Log a credit use">
         <h2>Log a credit use</h2>
-        <p class="desc">Credits spent outside a customer signup — demos, comps, and tests come off the same balance.</p>
+        <p class="desc">Credits spent outside a customer signup — demos, comps, and tests. Pick the provider first.</p>
+        <div class="tv-custom-row"><label style="font-size:13px;color:var(--dim)">Provider</label>
+        <select id="tv-use-panel" class="tv-custom-input" aria-label="Credit use provider"><option value="tvdeluxe">TVDeluxe</option><option value="lion">StreamHut</option></select></div>
         <div class="tv-use-grid">
           <button type="button" class="tv-use-btn" data-use-credits="1"><span class="nm">1 credit</span><span class="amt">− 1 cr</span></button>
           <button type="button" class="tv-use-btn" data-use-credits="6"><span class="nm">6 credits</span><span class="amt">− 6 cr</span></button>
           <button type="button" class="tv-use-btn" data-use-credits="12"><span class="nm">12 credits</span><span class="amt">− 12 cr</span></button>
         </div>
         <div class="tv-custom-row">
-          <input class="tv-custom-input" id="tv-use-custom" type="number" inputmode="numeric" min="1" step="1" placeholder="Custom amount (credits)" aria-label="Custom credit amount" />
+          <input class="tv-custom-input" id="tv-use-custom" type="number" inputmode="decimal" min="0.1" step="0.1" placeholder="Custom amount (credits)" aria-label="Custom credit amount" />
           <input class="tv-custom-input" id="tv-use-note" placeholder="Note (optional)" aria-label="Credit use note" style="flex:1.4" />
           <button type="button" class="tv-log-btn" id="tv-use-add">Log use</button>
         </div>
@@ -2093,20 +2103,15 @@ function loadLedger(){
     tvBoxes = b;
     var panelCr = (r.j.panelCredits === undefined || r.j.panelCredits === null) ? null : r.j.panelCredits;
     var ledgerCr = (r.j.ledgerCredits === undefined || r.j.ledgerCredits === null) ? b.credits : r.j.ledgerCredits;
-    var cashC = (b.markOwedC || 0) + (b.ryanOwedC || 0);
+    var cashC = (b.markOwedC || 0) + (b.ryanOwedC || 0); var lionPanel = (r.j.panels && r.j.panels.lion) || {}; var lionLive = (lionPanel.liveCredits === null || lionPanel.liveCredits === undefined) ? null : lionPanel.liveCredits; var lionLedger = lionPanel.ledgerCredits || 0;
     var cash = tvMoney(cashC);
     var each = tvMoney(Math.floor(cashC / 2));
     var creditValC = panelCr === null ? null : Math.round(panelCr * 125);
     // --- Rule banner ---
     document.getElementById('tv-rule').innerHTML =
-      '<div><h2>Credits are <em>NOT</em> money.</h2><p>Cash on hand is <strong>' + cash +
-      '</strong> — plus <strong>' + (panelCr === null ? '—' : panelCr + ' credits') +
-      '</strong> sitting in the panel. What\'s owed is <strong>' + cash + ' ÷ 2 = ' + each + ' each</strong>. The credits are worth <strong>' +
-      (creditValC === null ? '—' : tvMoney(creditValC)) +
-      '</strong> at cost, but that value is tracked separately and is <span class="never">never</span> counted in what\'s owed.</p>' +
-      '<p>TVDeluxe credits: <strong>' + (panelCr === null ? 'unknown' : panelCr) + '</strong> live (' + ledgerCr + ' in ledger) · Lion credits: <strong>' +
-      ((r.j.panels && r.j.panels.lion && r.j.panels.lion.liveCredits !== null && r.j.panels.lion.liveCredits !== undefined) ? r.j.panels.lion.liveCredits : 'unknown') +
-      '</strong> live (' + ((r.j.panels && r.j.panels.lion) ? r.j.panels.lion.ledgerCredits : 0) + ' in ledger)</p></div>';
+      '<div><h2>Credits are <em>NOT</em> money.</h2><p>Owed now: <strong>Mark ' + tvMoney(b.markOwedC) + '</strong> · <strong>Ryan ' + tvMoney(b.ryanOwedC) + '</strong>. Credits are inventory for future customers, tracked separately and <span class="never">never</span> counted in what\'s owed.</p>' +
+      '<p>TVDeluxe credits: <strong>' + (panelCr === null ? 'unknown' : panelCr) + '</strong> live (' + ledgerCr + ' in ledger) · StreamHut credits: <strong>' +
+      (lionLive === null ? 'unknown' : lionLive) + '</strong> live (' + lionLedger + ' in ledger)</p></div>';
     // --- Panels ---
     var pct = function(paid, earned){ return earned > 0 ? Math.max(0, Math.min(100, Math.round(paid / earned * 100))) : 0; };
     var partnerPanel = function(label, owedC, paidC, earnedC, who){
@@ -2126,10 +2131,12 @@ function loadLedger(){
     var coverRev = covers === null ? null : covers * 112.5;
     var creditsPanel =
       '<section class="tv-panel" aria-label="Credits and save"><div class="tv-panel-head"><span class="tv-panel-label">Credits &amp; save</span><span class="tv-live-tag">Live from panel</span></div>' +
-      '<div class="tv-big blue">' + (panelCr === null ? '—' : panelCr) + '</div>' +
-      '<div class="tv-big-sub">Current credits — from the panel, not the ledger</div>' +
+      '<div class="tv-big blue">' + (panelCr === null ? '—' : panelCr) + ' <small style="font-size:16px">TVDeluxe</small> · ' + (lionLive === null ? lionLedger : lionLive) + ' <small style="font-size:16px">StreamHut</small></div>' +
+      '<div class="tv-big-sub">Current credits by provider' + (lionLive === null ? ' (StreamHut shown from ledger, live unknown)' : '') + '</div>' +
       '<div class="tv-rows">' +
-      '<div class="tv-row"><span class="k">Worth at cost</span><span class="v">' + (creditValC === null ? '—' : tvMoney(creditValC)) + '<small>' + (panelCr === null ? '' : panelCr + ' × $1.25') + '</small></span></div>' +
+       '<div class="tv-row"><span class="k">TVDeluxe</span><span class="v">' + (panelCr === null ? 'unknown live' : panelCr + ' live') + '<small>' + ledgerCr + ' in ledger</small></span></div>' +
+      '<div class="tv-row"><span class="k">StreamHut</span><span class="v">' + (lionLive === null ? 'unknown live' : lionLive + ' live') + '<small>' + lionLedger + ' in ledger</small></span></div>' +
+      '<div class="tv-row"><span class="k">TVDeluxe worth at cost</span><span class="v">' + (creditValC === null ? '—' : tvMoney(creditValC)) + '<small>' + (panelCr === null ? '' : panelCr + ' × $1.25') + '</small></span></div>' +
       '<div class="tv-row"><span class="k">Covers</span><span class="v">' + (covers === null ? '—' : '~' + covers + ' new customers') + '<small>' + (coverRev === null ? '' : '2–3 TVs each · ~$' + Math.round(coverRev) + ' revenue') + '</small></span></div>' +
       '</div>' +
       (panelCr === null ? '<p class="note" style="margin:10px 0 0">⚠️ Panel unreachable — ledger replay says ' + (ledgerCr === null || ledgerCr === undefined ? '—' : ledgerCr) + ' credits (audit trail only).</p>' : '') +
@@ -2156,13 +2163,11 @@ function loadLedger(){
     }).catch(function(){});
     // --- Math strip ---
     document.getElementById('tv-math').innerHTML =
-      '<div class="step"><span class="num">' + cash + '</span><span class="lbl">cash to split</span></div>' +
-      '<span class="op" aria-hidden="true">÷</span>' +
-      '<div class="step"><span class="num">2</span><span class="lbl">partners</span></div>' +
-      '<span class="op" aria-hidden="true">=</span>' +
-      '<div class="step"><span class="num" style="color:var(--green)">' + each + '</span><span class="lbl">owed to each</span></div>' +
+      '<div class="step"><span class="num">' + tvMoney(b.markOwedC) + '</span><span class="lbl">owed to Mark</span></div>' +
+      '<span class="op" aria-hidden="true">·</span>' +
+      '<div class="step"><span class="num" style="color:var(--green)">' + tvMoney(b.ryanOwedC) + '</span><span class="lbl">owed to Ryan</span></div>' +
       '<div class="sep" aria-hidden="true"></div>' +
-      '<p class="note" style="margin:0">Credits sit alongside the cash: <strong>' + (panelCr === null ? '—' : panelCr + ' credits ≈ ' + tvMoney(creditValC)) + ' at cost</strong> — inventory for future customers, not part of the split.</p>';
+      '<p class="note" style="margin:0">Credits sit alongside the cash — TVDeluxe <strong>' + (panelCr === null ? 'unknown' : panelCr) + '</strong> live · StreamHut <strong>' + (lionLive === null ? 'unknown live, ' + lionLedger + ' in ledger' : lionLive) + '</strong> — inventory for future customers, not part of the split.</p>';
     // --- History ---
     var h = r.j.events || [];
     document.getElementById('tv-history').innerHTML = h.length ? h.map(function(e){
@@ -2237,25 +2242,26 @@ document.getElementById('tv-ord-add').addEventListener('click', function(){
     loadLedger();
   });
 });
-function tvRecordPack(creditsAdded, cost, note){
-  api('/api/mrtv/ledger/packs', { method: 'POST', body: JSON.stringify({ credits_added: creditsAdded, cost: String(cost), note: note }) }).then(function(r){
+function tvRecordPack(creditsAdded, cost, note, panel, provider){
+  api('/api/mrtv/ledger/packs', { method: 'POST', body: JSON.stringify({ credits_added: creditsAdded, cost: String(cost), note: note, panel: panel }) }).then(function(r){
     var fb = document.getElementById('tv-pack-feedback');
     if (!r.ok) { if (fb) fb.textContent = 'Failed: ' + (r.j.error || 'unknown error'); return; }
-    if (fb) fb.textContent = 'Recorded — ' + creditsAdded + ' credits added ($' + cost + ' split $' + (cost / 2).toFixed(2) + ' each from Mark/Ryan owed).';
+    if (fb) fb.textContent = 'Recorded — ' + creditsAdded + ' ' + provider + ' credits added ($' + cost + ' split $' + (cost / 2).toFixed(2) + ' each from Mark/Ryan owed).';
     loadLedger();
   });
 }
 Array.prototype.forEach.call(document.querySelectorAll('.tv-pack-btn'), function(btn){
   btn.addEventListener('click', function(){
     var cr = btn.getAttribute('data-pack-credits'), cost = btn.getAttribute('data-pack-cost');
-    tvRecordPack(parseInt(cr, 10), parseFloat(cost), cr + '-credit pack $' + cost);
+    var panel = btn.getAttribute('data-pack-panel') || 'tvdeluxe'; var provider = btn.getAttribute('data-pack-provider') || 'TVDeluxe'; if (!confirm('Record ' + provider + ' pack: ' + cr + ' credits for $' + cost + '?')) return; tvRecordPack(parseInt(cr, 10), parseFloat(cost), provider + ' ' + cr + '-credit pack $' + cost, panel, provider);
   });
 });
 function tvLogUse(credits, note){
-  api('/api/mrtv/ledger/credit-use', { method: 'POST', body: JSON.stringify({ credits: credits, note: note }) }).then(function(r){
+  var panelEl = document.getElementById('tv-use-panel'); var panel = panelEl ? panelEl.value : 'tvdeluxe'; var provider = panel === 'lion' ? 'StreamHut' : 'TVDeluxe';
+  api('/api/mrtv/ledger/credit-use', { method: 'POST', body: JSON.stringify({ credits: credits, note: provider + ' · ' + note, panel: panel }) }).then(function(r){
     var fb = document.getElementById('tv-use-feedback');
     if (!r.ok) { if (fb) fb.textContent = 'Failed: ' + (r.j.error || 'unknown error'); return; }
-    if (fb) fb.textContent = 'Logged — ' + credits + ' credit' + (credits === 1 ? '' : 's') + ' used.';
+    if (fb) fb.textContent = 'Logged — ' + credits + ' ' + provider + ' credit' + (credits === 1 ? '' : 's') + ' used.';
     loadLedger();
   });
 }
@@ -2267,9 +2273,9 @@ Array.prototype.forEach.call(document.querySelectorAll('.tv-use-btn'), function(
 });
 document.getElementById('tv-use-add').addEventListener('click', function(){
   var credits = document.getElementById('tv-use-custom').value.trim();
-  if (!/^\d+$/.test(credits) || credits === '0') { alert('Credits must be a positive whole number.'); return; }
+  if (!/^\d+(\.\d+)?$/.test(credits) || parseFloat(credits) <= 0) { alert('Credits must be a positive number.'); return; }
   var note = document.getElementById('tv-use-note').value.trim() || ('Custom credit use · ' + credits + ' credits');
-  tvLogUse(parseInt(credits, 10), note);
+  tvLogUse(parseFloat(credits), note);
   document.getElementById('tv-use-custom').value = ''; document.getElementById('tv-use-note').value = '';
 });
 function loadMrtv(){
