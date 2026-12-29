@@ -1,9 +1,19 @@
 "use strict";
 const assert = require("assert");
-const { lionCreditsFor, pickUsaBouquets, credsFromLionResponse, LION_SERVER } = require("../db/mrtv-lion");
+const { lionCreditsFor, pickUsaBouquets, credsFromLionResponse, LION_SERVER, lionBase, lionConfigured } = require("../db/mrtv-lion");
 const { computeLedger } = require("../db/mrtv-ledger");
 
 assert.strictEqual(LION_SERVER, "http://line.liondnscloud.ru");
+delete process.env.LION_API_BASE;
+assert.strictEqual(lionBase(), "https://lion2.bycdn.network/api/v1");
+process.env.LION_API_BASE = "https://example.test/api/v9/";
+assert.strictEqual(lionBase(), "https://example.test/api/v9");
+delete process.env.LION_API_BASE;
+delete process.env.LION_API_KEY; delete process.env.LION_API_SECRET;
+assert.strictEqual(lionConfigured(), false);
+process.env.LION_API_KEY = "k"; assert.strictEqual(lionConfigured(), false);
+process.env.LION_API_SECRET = "s"; assert.strictEqual(lionConfigured(), true);
+delete process.env.LION_API_KEY; delete process.env.LION_API_SECRET;
 assert.strictEqual(lionCreditsFor("yearly", 3), 3);
 assert.strictEqual(lionCreditsFor("monthly", 3), 0.3);
 assert.deepStrictEqual(pickUsaBouquets([{id:1,name:"LIVE TV - USA"},{id:2,name:"UK"},{id:3,name:"ADULT +18"}], false), [1]);

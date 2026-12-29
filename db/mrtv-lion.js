@@ -1,21 +1,23 @@
 // Lion panel (StreamHut .live) API client — M.R. TV second provider (2026-12-28).
-// Docs: https://lion2.bycdn.network/docs/api — base /api, Bearer key,
-// POST /devices creates a device. Key lives ONLY in LION_API_KEY Render env.
+// Panel API Keys page (Ryan screenshot 2026-12-28): base /api/v1, headers
+// X-Api-Key + X-Api-Secret. Both live ONLY in Render env LION_API_KEY/LION_API_SECRET.
 // Credit math differs from TVDeluxe: 1 credit = 1 year, 0.1 = 1 month.
 "use strict";
 
 const LION_SERVER = "http://line.liondnscloud.ru";
 function lionKey() { return process.env.LION_API_KEY || ""; }
-function lionBase() { return (process.env.LION_API_BASE || "https://lion2.bycdn.network/api").replace(/\/$/, ""); }
+function lionSecret() { return process.env.LION_API_SECRET || ""; }
+function lionConfigured() { return !!(lionKey() && lionSecret()); }
+function lionBase() { return (process.env.LION_API_BASE || "https://lion2.bycdn.network/api/v1").replace(/\/$/, ""); }
 function lionCreditsFor(plan, tvs) {
   const per = plan === "monthly" ? 0.1 : 1;
   return Math.round(per * Math.max(1, tvs || 1) * 10) / 10;
 }
 
 async function lionCall(method, path, body) {
-  const key = lionKey();
-  if (!key) {
-    const e = new Error("LION_API_KEY is not set in the Render env — create an API key in the Lion panel (Developer > API Keys), set it on Render, then redeploy.");
+  const key = lionKey(), secret = lionSecret();
+  if (!key || !secret) {
+    const e = new Error("LION_API_KEY / LION_API_SECRET not set in the Render env — copy both from the Lion panel API Keys page, set them on Render, then redeploy.");
     e.code = "NO_LION_KEY";
     throw e;
   }
@@ -24,7 +26,7 @@ async function lionCall(method, path, body) {
   try {
     const r = await fetch(lionBase() + path, {
       method, signal: ctl.signal,
-      headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", "User-Agent": "ApexDashboard/1.0" },
+      headers: { "X-Api-Key": key, "X-Api-Secret": secret, "Content-Type": "application/json", Accept: "application/json", "User-Agent": "ApexDashboard/1.0" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const data = await r.json().catch(() => ({}));
@@ -87,7 +89,7 @@ async function createLionLine({ name, plan, adultOk }) {
 
 // Live Lion credit balance; null when unconfigured/unreadable (UI says so).
 async function getLionCredits() {
-  if (!lionKey()) return null;
+  if (!lionConfigured()) return null;
   for (const path of ["/credits", "/dashboard"]) {
     try {
       const d = await lionCall("GET", path);
@@ -99,4 +101,4 @@ async function getLionCredits() {
   return null;
 }
 
-module.exports = { LION_SERVER, lionKey, lionBase, lionCreditsFor, lionCall, pickUsaBouquets, credsFromLionResponse, createLionLine, getLionCredits };
+module.exports = { LION_SERVER, lionKey, lionSecret, lionConfigured, lionBase, lionCreditsFor, lionCall, pickUsaBouquets, credsFromLionResponse, createLionLine, getLionCredits };

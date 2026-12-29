@@ -27,7 +27,7 @@
 "use strict";
 
 const { getPool, pgEnabled } = require("./pg");
-const { LION_SERVER, lionKey, lionCreditsFor, createLionLine } = require("./mrtv-lion");
+const { LION_SERVER, lionConfigured, lionCreditsFor, createLionLine } = require("./mrtv-lion");
 
 const PANEL_API = "https://tvpluspanel.ru/api/api.php";
 const PACK_USA_ADULT = 36929;
@@ -1626,7 +1626,7 @@ function mountMrtvProvision(app, authRequired) {
       const panel = req.body && req.body.panel;
       if (panel !== "lion" && panel !== "tvdeluxe")
         return res.status(400).json({ error: "panel is required — type tvdeluxe or lion. No silent default: the panel choice drives credits and the Ryan/Mark split." });
-      if (panel === "lion" && !lionKey()) return res.status(400).json({ error: "LION_API_KEY is not set in the Render env — create an API key in the Lion panel (Developer > API Keys), set it on Render, then redeploy." });
+      if (panel === "lion" && !lionConfigured()) return res.status(400).json({ error: "LION_API_KEY / LION_API_SECRET not set in the Render env — copy both from the Lion panel API Keys page, set them on Render, then redeploy." });
       if (panel === "tvdeluxe" && !panelKey()) return res.status(400).json({ error: "TVPLUS_API_KEY is not set in the Render env — add it, then redeploy." });
       if (c.provisioned_at) return res.status(400).json({ error: "already provisioned — use Renew line for the next cycle" });
 
