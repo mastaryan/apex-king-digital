@@ -3,7 +3,7 @@ const assert = require("assert");
 const { lionCreditsFor, pickUsaBouquets, credsFromLionResponse, genUsername, pickPackage, pickVods, LION_SERVER, lionBase, lionConfigured } = require("../db/mrtv-lion");
 const { computeLedger } = require("../db/mrtv-ledger");
 
-assert.strictEqual(LION_SERVER, "http://line.liondnscloud.ru");
+assert.strictEqual(LION_SERVER, "http://lion.watchmrtv.com");
 delete process.env.LION_API_BASE;
 assert.strictEqual(lionBase(), "https://lion2.bycdn.network/api/v1");
 process.env.LION_API_BASE = "https://example.test/api/v9/";

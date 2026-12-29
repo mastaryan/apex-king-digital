@@ -4,7 +4,7 @@
 // Credit math differs from TVDeluxe: 1 credit = 1 year, 0.1 = 1 month.
 "use strict";
 
-const LION_SERVER = "http://line.liondnscloud.ru";
+const LION_SERVER = "http://lion.watchmrtv.com";
 function lionKey() { return process.env.LION_API_KEY || ""; }
 function lionSecret() { return process.env.LION_API_SECRET || ""; }
 function lionConfigured() { return !!(lionKey() && lionSecret()); }
