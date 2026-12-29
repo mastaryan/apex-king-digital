@@ -129,13 +129,19 @@ async function createLionLine({ name, plan, adultOk }) {
 let lionLastError = null;
 async function getLionCredits() {
   if (!lionConfigured()) { lionLastError = "not configured"; return null; }
-  try {
-    const d = await lionCall("GET", "/me");
-    const o = (d && d.data) || d || {};
-    const v = o.credit !== undefined ? o.credit : o.credits;
-    if (v !== undefined && v !== null && Number.isFinite(Number(v))) { lionLastError = null; return Number(v); }
-    lionLastError = "no credit field: " + JSON.stringify(d).slice(0, 160);
-  } catch (e) { lionLastError = String(e.message || e).slice(0, 200); }
+  const errs = [];
+  for (const path of ["/me", "/credits", "/dashboard", "/sellers/me", "/balance"]) {
+    try {
+      const d = await lionCall("GET", path);
+      const objs = [d, d && d.data, d && d.data && d.data.user, d && d.user].filter(Boolean);
+      for (const o of objs) {
+        const v = o.credit !== undefined ? o.credit : (o.credits !== undefined ? o.credits : o.balance);
+        if (v !== undefined && v !== null && Number.isFinite(Number(v))) { lionLastError = null; return Number(v); }
+      }
+      errs.push(path + " no credit: " + JSON.stringify(d).slice(0, 120));
+    } catch (e) { errs.push(path + " " + String(e.message || e).slice(0, 100)); }
+  }
+  lionLastError = errs.join(" | ").slice(0, 500);
   return null;
 }
 
