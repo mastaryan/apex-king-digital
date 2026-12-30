@@ -311,6 +311,10 @@ function nudgeOptions(ev) {
 }
 
 async function processOrderEvent(ev) {
+  if (ev.event === "cart.abandoned") {
+    if (ev.telegram_id) await tgSend(ev.telegram_id, ev.alert_text || "🛒 Your GLP cart is waiting.", ev.cart_url ? {reply_markup:{inline_keyboard:[[{text:"View cart",url:ev.cart_url}]]}} : {}).catch(()=>{});
+    return;
+  }
   if (ev.event === "payment_request.nudge") {
     if (ev.telegram_id) await tgSend(ev.telegram_id, nudgeText(ev), nudgeOptions(ev)).catch(() => {});
     return;
