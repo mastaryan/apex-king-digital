@@ -41,7 +41,7 @@ function announceThreadId() {
 // ---------- storage (Postgres when available, memory fallback) ----------
 let pool = null;
 try { pool = require("./pg").getPool(); } catch { pool = null; }
-const mem = { links: new Map(), events: new Set(), roster: new Map(), draws: new Set(), strikes: new Map() };
+const mem = { links: new Map(), events: new Set(), roster: new Map(), draws: new Set(), strikes: new Map(), liferaft: new Map(), snapshot: [] };
 
 async function dbInit() {
   if (!pool) { console.warn("lucy bot: no DATABASE_URL, using in-memory store"); return; }
@@ -55,6 +55,10 @@ async function dbInit() {
     draw_key TEXT PRIMARY KEY, winner_ref TEXT, drawn_at TIMESTAMPTZ DEFAULT now())`);
   await pool.query(`CREATE TABLE IF NOT EXISTS lucy_spam_strikes (
     tg_user_id TEXT PRIMARY KEY, strikes INT NOT NULL DEFAULT 0, updated_at TIMESTAMPTZ DEFAULT now())`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS lucy_liferaft (
+    tg_user_id TEXT PRIMARY KEY, username TEXT, first_name TEXT, registered_at TIMESTAMPTZ DEFAULT now())`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS lucy_snapshot (
+    id SERIAL PRIMARY KEY, kind TEXT, thread_id TEXT, message_id TEXT, text TEXT, seen_at TIMESTAMPTZ DEFAULT now())`);
 }
 
 async function linkSave(customerId, platform, userId) {
@@ -219,7 +223,6 @@ async function tgSend(chatId, text, options = {}) {
 const ORDER_EVENTS = new Set([
   "order.placed", "order.proof_uploaded", "order.payment_confirmed",
   "order.cancelled", "order.shipped", "order.approval_stale",
-  "proof_received", "order.proof_received", "human_touch",
 ]);
 const SUPPORT_EVENTS = new Set(["support.ticket_created", "support.ticket_reply"]);
 function staffOptions(ev) {
@@ -266,33 +269,6 @@ function staffText(ev) {
     if (ev.hours_waiting != null) out.push(`Proof received ${ev.hours_waiting} hour${ev.hours_waiting === 1 ? "" : "s"} ago. Please approve it in the backend.`);
     return out.join("\n");
   }
-  if (ev.event === "proof_received" || ev.event === "order.proof_received") {
-    if (ev.alert_text) return String(ev.alert_text);
-    const out = ["📸 Payment proof received — waiting manual check"];
-    if (ev.order_number) out.push(`Order: ${ev.order_number}`);
-    else if (ev.request_number) out.push(`Request: ${ev.request_number}`);
-    if (ev.customer_name) out.push(`Customer: ${ev.customer_name}`);
-    if (ev.total != null) out.push(`Total: $${ev.total} ${ev.currency || "USD"}`);
-    out.push("Please check and confirm it in the backend.");
-    return out.join("\n");
-  }
-  if (ev.event === "human_touch") {
-    if (ev.alert_text && !(ev.suggested_message || ev.draft_text || ev.personal_message)) return String(ev.alert_text);
-    const out = [ev.alert_text ? String(ev.alert_text) : "🤝 Human touch needed — $1,000+ request"];
-    if (!ev.alert_text) {
-      if (ev.request_number) out.push(`Request: ${ev.request_number}`);
-      else if (ev.order_number) out.push(`Order: ${ev.order_number}`);
-      if (ev.customer_name) out.push(`Customer: ${ev.customer_name}`);
-      if (ev.total != null) out.push(`Total: $${ev.total} ${ev.currency || "USD"}`);
-    }
-    const draft = ev.suggested_message || ev.draft_text || ev.personal_message ||
-      `Hi${ev.customer_name ? ` ${ev.customer_name}` : ""}, this is Lucy from GLP. Thanks for your order — I wanted to reach out personally and make sure everything goes smoothly. If you need anything at all, just reply here.`;
-    out.push("", "Ready-to-send message (copy, edit, send it yourself — never auto-sent):", String(draft));
-    return out.join("\n");
-  }
-  // Any other event carrying a site-composed alert line uses it as the body,
-  // so new events never show the raw event name.
-  if (ev.alert_text) return String(ev.alert_text);
   const lines = {
     "order.placed": "🧾 New order placed",
     "order.proof_uploaded": "📸 Payment proof uploaded",
@@ -308,8 +284,7 @@ function staffText(ev) {
 }
 
 function customerText(ev) {
-  const n = ev.order_number ? ` ${ev.order_number}` : ev.request_number ? ` ${ev.request_number}` : "";
-  if (ev.event === "proof_received" || ev.event === "order.proof_received") return `✅ Proof received for your order${n}. We're checking it manually and will confirm shortly.`;
+  const n = ev.order_number ? ` ${ev.order_number}` : "";
   if (ev.event === "order.payment_confirmed") return `✅ Payment confirmed for your order${n}. We'll update you when it ships.`;
   if (ev.event === "order.cancelled") return `❌ Your order${n} was cancelled.`;
   if (ev.event === "order.shipped") return `📦 Your order${n} has shipped.${ev.tracking_number ? `\nTracking: ${ev.tracking_number}` : ""}`;
@@ -335,45 +310,16 @@ function nudgeOptions(ev) {
   } catch { return {}; }
 }
 
-// Payment-window expiry warning: private customer DM only, like the nudge.
-function expiryText(ev) {
-  if (ev.alert_text) return String(ev.alert_text);
-  const req = ev.request_number ? ` ${ev.request_number}` : ev.order_number ? ` ${ev.order_number}` : "";
-  const total = ev.total != null ? ` ($${ev.total} ${ev.currency || "USD"})` : "";
-  let left = "";
-  if (ev.time_left) left = ` About ${ev.time_left} left.`;
-  else if (ev.minutes_left != null) left = ` About ${ev.minutes_left} minute${ev.minutes_left === 1 ? "" : "s"} left.`;
-  else if (ev.hours_left != null) left = ` About ${ev.hours_left} hour${ev.hours_left === 1 ? "" : "s"} left.`;
-  else if (ev.expires_in) left = ` About ${ev.expires_in} left.`;
-  return `⏳ Your payment window for request${req}${total} is closing.${left}\nUpload your payment proof before it expires to place your order.`;
-}
-
-function expiryOptions(ev) {
-  try {
-    const url = new URL(String(ev.status_url || ev.pay_url || ev.url || ""));
-    if (!["http:", "https:"].includes(url.protocol)) return {};
-    return { reply_markup: { inline_keyboard: [[{ text: ev.status_url ? "View status" : "Pay now", url: url.toString() }]] } };
-  } catch { return {}; }
-}
-
-async function dmCustomer(ev, text, options = {}) {
-  const tgId = ev.telegram_id || await linkTgFor(ev.customer_id);
-  if (tgId) await tgSend(tgId, text, options).catch(() => {});
-}
-
 async function processOrderEvent(ev) {
   if (ev.event === "payment_request.nudge") {
     if (ev.telegram_id) await tgSend(ev.telegram_id, nudgeText(ev), nudgeOptions(ev)).catch(() => {});
     return;
   }
-  if (ev.event === "payment_request.expiry_warning") {
-    await dmCustomer(ev, expiryText(ev), expiryOptions(ev));
-    return;
-  }
   await tgStaff(staffText(ev), staffOptions(ev));
   const text = customerText(ev);
   if (!text) return;
-  await dmCustomer(ev, text);
+  const tgId = await linkTgFor(ev.customer_id);
+  if (tgId) await tgSend(tgId, text).catch((e) => console.error("lucy customer DM:", e.message));
 }
 
 function nextDrawText() {
@@ -499,11 +445,31 @@ async function spamGuard(message) {
   return true;
 }
 
+
+// ---------- Liferaft member recovery (Ryan Dec 30) ----------
+async function liferaftAdd(user){ if(!user?.id||user.is_bot) return false; const id=String(user.id);
+ if(!pool){ const had=mem.liferaft.has(id); mem.liferaft.set(id,{id,username:user.username||null,first_name:user.first_name||null}); return !had; }
+ const r=await pool.query(`INSERT INTO lucy_liferaft (tg_user_id,username,first_name) VALUES ($1,$2,$3) ON CONFLICT (tg_user_id) DO UPDATE SET username=$2,first_name=$3 RETURNING (xmax=0) AS inserted`,[id,user.username||null,user.first_name||null]); return !!r.rows[0]?.inserted; }
+async function liferaftList(){ if(!pool) return [...mem.liferaft.values()]; const r=await pool.query("SELECT tg_user_id AS id,username,first_name FROM lucy_liferaft ORDER BY registered_at"); return r.rows; }
+async function snapshotAdd(kind,threadId,messageId,text){ const row={kind,thread_id:threadId?String(threadId):null,message_id:messageId?String(messageId):null,text:String(text||"").slice(0,4000)};
+ if(!pool){ mem.snapshot.push(row); return; } await pool.query("INSERT INTO lucy_snapshot (kind,thread_id,message_id,text) VALUES ($1,$2,$3,$4)",[row.kind,row.thread_id,row.message_id,row.text]).catch(()=>{}); }
+async function snapshotList(){ if(!pool) return mem.snapshot.slice(-50); const r=await pool.query("SELECT kind,thread_id,message_id,text,seen_at FROM lucy_snapshot ORDER BY id DESC LIMIT 50"); return r.rows.reverse(); }
+const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
+async function liferaftBroadcast(url,send=tgSend,delayMs=60){ const list=await liferaftList(); let sent=0,failed=0;
+ for(const u of list){ try{ await send(u.id,`🛟 GLP group update\n\nOur Telegram group moved. Join the new group here:\n${url}\n\nSee you there — GLP Team`); sent++; }
+  catch(e){ const m=/retry after (\d+)/i.exec(e.message||""); if(m){ await sleep(Number(m[1])*1000); try{ await send(u.id,`🛟 GLP group update\n\nOur Telegram group moved. Join the new group here:\n${url}`); sent++; continue; }catch{} } failed++; }
+  if(delayMs) await sleep(delayMs); }
+ return {total:list.length,sent,failed}; }
+function liferaftSignupText(){ return "🛟 You're on the GLP Life Raft.\n\nIf our Telegram group is ever taken down, this bot will DM you the new invite link here. Nothing else changes."; }
+
 async function handleTgMessage(message) {
   if (!message?.chat?.id) return;
   const inMainGroup = String(message.chat.id) === String(groupId());
   const inStaff = String(message.chat.id) === String(staffChatId());
   if (inMainGroup && message.from) await rosterAdd(message.from);
+  if (inMainGroup && message.pinned_message) await snapshotAdd("pin", message.message_thread_id, message.pinned_message.message_id, message.pinned_message.text||message.pinned_message.caption||"");
+  if (inMainGroup && message.forum_topic_created) await snapshotAdd("topic", message.message_thread_id, message.message_id, message.forum_topic_created.name);
+  if (inMainGroup && message.forum_topic_edited?.name) await snapshotAdd("topic_edit", message.message_thread_id, message.message_id, message.forum_topic_edited.name);
   if (await spamGuard(message)) return;
   if (!message.text) return;
 
@@ -512,6 +478,7 @@ async function handleTgMessage(message) {
   const reply = (t) => tgSend(message.chat.id, t, message.message_thread_id ? { message_thread_id: message.message_thread_id } : {});
 
   if (command === "/start") {
+    if (message.chat.type === "private" && (parts[1]||"").toLowerCase() === "glp") { await liferaftAdd(message.from); await reply(liferaftSignupText()); return; }
     if (message.chat.type === "private" && parts[1]) { await handleLink("telegram", message.from.id, parts[1], reply); return; }
     await reply("🎰 GLP Lottery\n\nDaily drawings Mon-Fri 11 PM Beijing time. Every member is in automatically.\n\nLink your Lucypeptide account with the Connect Telegram button on your account page to get order updates here.");
     if (message.chat.type === "private" && !env("LUCY_LILY_TG_USER_ID") && message.from) {
@@ -542,6 +509,10 @@ async function handleTgMessage(message) {
     await reply("Commands:\n/start — start the bot\n/link CODE — link your Lucypeptide account\n/track — where your order is\n/lottery — next drawing and prize\n/help — this list");
     return;
   }
+  if (command === "/liferaft") { if(message.chat.type!=="private"){ await reply("Tap the bot's name → Start to join the Life Raft."); return; } await liferaftAdd(message.from); await reply(liferaftSignupText()); return; }
+  if (command === "/liferaftcount" && inStaff) { const l=await liferaftList(); await reply(`🛟 Life Raft registered: ${l.length}`); return; }
+  if (command === "/liferaftsend" && inStaff) { const url=parts[1]; if(!/^https:\/\/t\.me\//.test(url||"")){ await reply("Use: /liferaftsend https://t.me/+INVITE"); return; } await reply("Sending…"); const r=await liferaftBroadcast(url); await reply(`🛟 Life Raft send done: ${r.sent}/${r.total} sent, ${r.failed} failed.`); return; }
+  if (command === "/snapshot" && inStaff) { const rows=await snapshotList(); await reply(rows.length?rows.map(r=>`${r.kind} thread=${r.thread_id||"-"} msg=${r.message_id||"-"} ${String(r.text||"").slice(0,120)}`).join("\n"):"No pins/topics recorded yet."); return; }
   if (command === "/drawtest" && inStaff) { await drawTest(reply); return; }
   if (command === "/repostproof" && inStaff) {
     const [, order, total, url] = parts;
@@ -795,6 +766,6 @@ function mountLucyBot(app) {
 
 module.exports = {
   mountLucyBot, beijingParts, prizeForWeekday, pickWinner, timingSafeEqualStr,
-  staffText, staffOptions, customerText, nudgeText, nudgeOptions, expiryText, expiryOptions, trackOrderText, nextDrawText, filterTgRoster, isDiscordEligible, slotFrame, tgMention, TG_ROUTE, ORDERS_ROUTE,
-  handleChatMember, blacklistBan, enforceBlacklist, mentionsSpam, spamGuard,
+  staffText, staffOptions, customerText, nudgeText, nudgeOptions, trackOrderText, nextDrawText, filterTgRoster, isDiscordEligible, slotFrame, tgMention, TG_ROUTE, ORDERS_ROUTE,
+  handleChatMember, blacklistBan, enforceBlacklist, mentionsSpam, spamGuard, liferaftAdd, liferaftList, liferaftBroadcast, liferaftSignupText, snapshotAdd, snapshotList, handleTgMessage,
 };
