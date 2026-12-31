@@ -745,10 +745,51 @@ async function pitchMentionIsSpam(chatId, pitch) {
 // included), any @mention (the bot itself excepted, so commands work),
 // and any photo/video/media. In CUSTOMER REVIEW (thread 14) photos and
 // videos are allowed; links/mentions in the caption still count.
+// Dec 30: mentions of staff/reps/admins are whitelisted — a
+// no-username customer tagging Simon/Sion/Lance/Selina or an admin
+// for help is not deleted. Other mentions/links still delete.
 const CUSTOMER_REVIEW_THREAD_ID = 14;
 const MEDIA_FIELDS = ["photo", "video", "animation", "document", "sticker",
   "voice", "audio", "video_note"];
-function noUsernameRestricted(message, allowPhotoVideo = false) {
+const STAFF_MENTION_HANDLES = new Set([
+  "qwbordersbot",
+  "simonpepfarmoffical", // Simon, AUS REP (spelling as shown)
+  "battalionuk", // Sion, UK REP
+  "lancecontus", // Lance
+  "selina040", // Selina, Admin
+]);
+const STAFF_MENTION_IDS = new Set([8473162400, 6961305060, 6544937901, 8818361720]);
+let adminMentionCache = { at: 0, handles: new Set(), ids: new Set() };
+async function adminMentions() {
+  if (Date.now() - adminMentionCache.at < 10 * 60 * 1000) return adminMentionCache;
+  try {
+    const admins = await tg("getChatAdministrators", { chat_id: WELCOME_CHAT_ID });
+    const handles = new Set(), ids = new Set();
+    for (const a of admins || []) {
+      if (a.user?.username) handles.add(a.user.username.toLowerCase());
+      if (a.user?.id) ids.add(Number(a.user.id));
+    }
+    adminMentionCache = { at: Date.now(), handles, ids };
+  } catch (e) { console.error("qwb admin list:", e.message); }
+  return adminMentionCache;
+}
+// True when the message mentions people and every mention is staff,
+// a rep, an admin, or the bot itself.
+async function staffOnlyMentions(message) {
+  const handles = [...messageText(message).matchAll(/@([A-Za-z0-9_]{5,})/g)]
+    .map((m) => m[1].toLowerCase());
+  const ids = [];
+  for (const entities of [message.entities, message.caption_entities]) {
+    for (const e of entities || []) {
+      if (e.type === "text_mention" && e.user?.id) ids.push(Number(e.user.id));
+    }
+  }
+  if (!handles.length && !ids.length) return false;
+  const admins = await adminMentions();
+  return handles.every((h) => STAFF_MENTION_HANDLES.has(h) || admins.handles.has(h))
+    && ids.every((id) => STAFF_MENTION_IDS.has(id) || admins.ids.has(id));
+}
+function noUsernameRestricted(message, allowPhotoVideo = false, mentionsAllowed = false) {
   const media = allowPhotoVideo
     ? MEDIA_FIELDS.filter((f) => f !== "photo" && f !== "video")
     : MEDIA_FIELDS;
@@ -756,7 +797,9 @@ function noUsernameRestricted(message, allowPhotoVideo = false) {
   if (linkHosts(message).length) return true;
   for (const entities of [message.entities, message.caption_entities]) {
     for (const e of entities || []) {
-      if (e.type === "url" || e.type === "text_link" || e.type === "text_mention") return true;
+      if (e.type === "url" || e.type === "text_link") return true;
+      if (mentionsAllowed) continue;
+      if (e.type === "text_mention") return true;
       if (e.type === "mention") {
         const body = entities === message.entities ? message.text : message.caption;
         const handle = String(body || "").slice(e.offset, e.offset + e.length).replace(/^@/, "").toLowerCase();
@@ -764,6 +807,7 @@ function noUsernameRestricted(message, allowPhotoVideo = false) {
       }
     }
   }
+  if (mentionsAllowed) return false;
   for (const m of messageText(message).matchAll(/(^|[^\w@])@([A-Za-z0-9_]{5,})/g)) {
     if (m[2].toLowerCase() !== "qwbordersbot") return true;
   }
@@ -824,7 +868,10 @@ async function moderateGroupMessage(message) {
   const forum = inMain && isForumPromo(messageText(message));
   const mention = inMain ? mentionAnalysis(message) : { repeated: false, pitch: [] };
   const inReview = inMain && message.message_thread_id === CUSTOMER_REVIEW_THREAD_ID;
-  const noUsername = inMain && !message.from?.username && noUsernameRestricted(message, inReview);
+  const staffMentions = inMain && await staffOnlyMentions(message);
+  const noUsername = inMain && !message.from?.username
+    && noUsernameRestricted(message, inReview, staffMentions);
+  if (staffMentions) { mention.repeated = false; mention.pitch = []; }
   const dapeng = inMain && mentionsDapeng(message);
   let banRule = dapeng ? "@dapengsupplybot mention"
     : tier === 1 ? "pdfhost link"
@@ -973,4 +1020,5 @@ module.exports = {
   AU_WAREHOUSE_THREAD_ID, isGuardExemptTopic,
   blacklistBan, enforceBlacklist, processOrderEvent, cartReminderText,
   expiryWarningText, timeRemainingText, mentionsDapeng,
+  STAFF_MENTION_HANDLES, STAFF_MENTION_IDS, staffOnlyMentions,
 };
