@@ -120,6 +120,17 @@ async function drawClaim(key) { // true = first claim, run the draw
   return r.rowCount > 0;
 }
 
+async function drawRelease(key) {
+  if (!pool) { mem.draws.delete(key); return; }
+  await pool.query("DELETE FROM lucy_draws WHERE draw_key=$1", [key]);
+}
+
+async function drawExists(key) {
+  if (!pool) return mem.draws.has(key);
+  const r = await pool.query("SELECT 1 FROM lucy_draws WHERE draw_key=$1", [key]);
+  return r.rowCount > 0;
+}
+
 // ---------- helpers ----------
 function timingSafeEqualStr(a, b) {
   const ba = Buffer.from(String(a || "")), bb = Buffer.from(String(b || ""));
@@ -205,13 +216,29 @@ async function mintCode(percent, platform, winnerRef) {
 }
 
 // ---------- Telegram ----------
+// Read-only methods are safe to retry; sends are not (a lost response could
+// mean Telegram already delivered, and a retry would double-post).
+const TG_RETRY_METHODS = new Set(["getMe", "getChatAdministrators", "getChatMember"]);
 async function tg(method, payload = {}) {
-  const res = await fetch(`https://api.telegram.org/bot${tgToken()}/${method}`, {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload),
-  });
-  const data = await res.json().catch(() => null);
-  if (!res.ok || !data?.ok) throw new Error(`${method} failed: ${data?.description || `HTTP ${res.status}`}`);
-  return data.result;
+  const attempts = TG_RETRY_METHODS.has(method) ? 4 : 1;
+  let lastErr;
+  for (let i = 0; i < attempts; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 1000 * 2 ** i)); // 2s, 4s, 8s
+    try {
+      const res = await fetch(`https://api.telegram.org/bot${tgToken()}/${method}`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(15000),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.ok) return data.result;
+      lastErr = new Error(`${method} failed: ${data?.description || `HTTP ${res.status}`}`);
+      if (res.status !== 429 && res.status < 500) throw lastErr; // real API error, retrying won't help
+    } catch (e) {
+      if (e === lastErr) throw e;
+      lastErr = e; // network blip ("fetch failed") / timeout — retry reads
+    }
+  }
+  throw lastErr;
 }
 
 async function tgSend(chatId, text, options = {}) {
@@ -518,6 +545,14 @@ async function handleTgMessage(message) {
   if (command === "/liferaftsend" && inStaff) { const url=parts[1]; if(!/^https:\/\/t\.me\//.test(url||"")){ await reply("Use: /liferaftsend https://t.me/+INVITE"); return; } await reply("Sending…"); const r=await liferaftBroadcast(url); await reply(`🛟 Life Raft send done: ${r.sent}/${r.total} sent, ${r.failed} failed.`); return; }
   if (command === "/snapshot" && inStaff) { const rows=await snapshotList(); await reply(rows.length?rows.map(r=>`${r.kind} thread=${r.thread_id||"-"} msg=${r.message_id||"-"} ${String(r.text||"").slice(0,120)}`).join("\n"):"No pins/topics recorded yet."); return; }
   if (command === "/drawtest" && inStaff) { await drawTest(reply); return; }
+  if (command === "/drawrun" && inStaff) { // rerun today's skipped Telegram draw
+    const now = beijingParts();
+    if (!prizeForWeekday(now.weekday)) { await reply("🎰 No draw scheduled today (Beijing weekday)."); return; }
+    await drawRelease(`draw-${now.date}-telegram`);
+    await reply("🎰 Rerunning today's Telegram draw…");
+    await runDraws();
+    return;
+  }
   if (command === "/repostproof" && inStaff) {
     const [, order, total, url] = parts;
     const ev = { event: "order.proof_uploaded", order_number: order, total, staff_url: url };
@@ -670,20 +705,32 @@ async function drawTest(reply) {
   await reply(`🧪 Draw dry-run (no codes minted, nothing posted publicly)\nTelegram pick: ${tgWinner ? displayName(tgWinner) : "none"}\nDiscord pick: ${dcWinner ? "@" + dcWinner.username : "none"}\nPrize would be: ${prize}% OFF`);
 }
 
+// Per-platform claims: a skipped/failed Telegram draw can rerun later in the
+// 23:00 Beijing hour without duplicating the Discord draw (and vice versa).
+// Legacy single claim (draw-YYYY-MM-DD, pre-Dec 31) means Discord already ran
+// that day but Telegram may have been skipped — mark Discord done, let
+// Telegram catch up.
 async function runDraws() {
   const now = beijingParts();
   const prize = prizeForWeekday(now.weekday);
   if (!prize) return;
-  if (!(await drawClaim(`draw-${now.date}`))) return;
-  console.log(`lucy bot: running draw for ${now.date} (${prize}%)`);
-  await runTelegramDraw(prize).catch((e) => { console.error("lucy TG draw:", e.message); tgStaff(`⚠️ Telegram draw failed: ${e.message}`); });
-  await runDiscordDraw(prize).catch((e) => { console.error("lucy Discord draw:", e.message); tgStaff(`⚠️ Discord draw failed: ${e.message}`); });
+  if (await drawExists(`draw-${now.date}`)) await drawClaim(`draw-${now.date}-discord`);
+  if (await drawClaim(`draw-${now.date}-telegram`)) {
+    console.log(`lucy bot: running Telegram draw for ${now.date} (${prize}%)`);
+    await runTelegramDraw(prize).catch((e) => { console.error("lucy TG draw:", e.message); tgStaff(`⚠️ Telegram draw failed: ${e.message}`); });
+  }
+  if (await drawClaim(`draw-${now.date}-discord`)) {
+    console.log(`lucy bot: running Discord draw for ${now.date} (${prize}%)`);
+    await runDiscordDraw(prize).catch((e) => { console.error("lucy Discord draw:", e.message); tgStaff(`⚠️ Discord draw failed: ${e.message}`); });
+  }
 }
 
 function startScheduler() {
   setInterval(async () => {
     const now = beijingParts();
-    if (now.hour === 23 && now.minute === 0) await runDraws().catch((e) => console.error("lucy scheduler:", e.message));
+    // Whole 23:00 hour, not just :00 — claims make repeats no-ops, and a
+    // deploy/restart inside the hour still catches a missed draw.
+    if (now.hour === 23) await runDraws().catch((e) => console.error("lucy scheduler:", e.message));
   }, 30000);
 }
 
@@ -771,5 +818,5 @@ function mountLucyBot(app) {
 module.exports = {
   mountLucyBot, beijingParts, prizeForWeekday, pickWinner, timingSafeEqualStr,
   staffText, staffOptions, customerText, nudgeText, nudgeOptions, trackOrderText, nextDrawText, filterTgRoster, isDiscordEligible, slotFrame, tgMention, TG_ROUTE, ORDERS_ROUTE,
-  handleChatMember, blacklistBan, enforceBlacklist, mentionsSpam, spamGuard, liferaftAdd, liferaftList, liferaftBroadcast, liferaftSignupText, snapshotAdd, snapshotList, handleTgMessage,
+  handleChatMember, blacklistBan, enforceBlacklist, mentionsSpam, spamGuard, liferaftAdd, liferaftList, liferaftBroadcast, liferaftSignupText, snapshotAdd, snapshotList, handleTgMessage, tg,
 };
