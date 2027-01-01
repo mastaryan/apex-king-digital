@@ -24,12 +24,13 @@
 // Apply with POST /api/admin/schema (admin auth) after deploy.
 //
 // Pricing lives here AND in the mini app (client shows, server verifies):
-//   YEARLY {1:80, 2:100, 3:125, 4:150, 5:175}, MONTHLY {1:10, 2:15, 3:18,
-//   4:21, 5:24}. Prices are ON HOLD per Ryan —
-//   change them in BOTH places if he ever moves them.
+//   YEARLY {1:100, 2:125, 3:150, 4:175, 5:200}, SIX {1:60, 2:75, 3:90,
+//   4:105, 5:120}, MONTHLY {1:10, 2:15, 3:20, 4:25, 5:30} (Ryan
+//   2026-12-28, live 2027-01-01; same prices as the site, no Telegram
+//   discount). Existing customers keep their stored renewal amount.
 // Add-on rule (Ryan): TV added within 30 days of start = bundle price
-//   (monthly 2nd +$5, 3rd+ +$3; yearly 2nd +$20, 3rd+ +$25). After 30 days
-//   = single-TV price ($10/mo or $80/yr) for the rest of the term, then it
+//   (monthly +$5/TV; 6-month +$15/TV; yearly +$25/TV). After 30 days
+//   = single-TV price ($10/mo, $60/6mo or $100/yr) for the rest of the term, then it
 //   folds into the bundle tier at renewal.
 // Orders from the mini app land as PENDING mrtv_customers rows
 // (source='telegram', notes flag "REVIEW BEFORE PROVISIONING") exactly like
@@ -41,8 +42,10 @@
 const crypto = require("crypto");
 const { getPool, pgEnabled } = require("./pg");
 
-const YEARLY = { 1: 8000, 2: 10000, 3: 12500, 4: 15000, 5: 17500 };
-const MONTHLY = { 1: 1000, 2: 1500, 3: 1800, 4: 2100, 5: 2400 };
+const YEARLY = { 1: 10000, 2: 12500, 3: 15000, 4: 17500, 5: 20000 };
+const SIX = { 1: 6000, 2: 7500, 3: 9000, 4: 10500, 5: 12000 };
+const MONTHLY = { 1: 1000, 2: 1500, 3: 2000, 4: 2500, 5: 3000 };
+const PLAN_PRICES = { monthly: MONTHLY, sixmonth: SIX, yearly: YEARLY };
 const CASH_TAG = "$ApexKingDigital";
 const ZELLE_HANDLE = "info@helixkinglabs.com";
 const TG_APP_ORIGINS = ["https://watchmrtv.com", "https://mrtv-tv.netlify.app"];
@@ -71,7 +74,7 @@ function fmtDate(iso) {
 }
 function validEmail(e) { return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(e || "")); }
 function planPriceCents(plan, tvs) {
-  const t = plan === "monthly" ? MONTHLY : YEARLY;
+  const t = PLAN_PRICES[plan] || YEARLY;
   return t[Math.max(1, Math.min(5, Number(tvs) || 1))] || t[1];
 }
 // Add-on price for ONE extra TV, per Ryan's 30-day rule.
@@ -80,8 +83,9 @@ function addTvPriceCents(customer) {
   const within30 = start ? daysBetween(start, nyToday()) <= 30 : true;
   const cur = Number(customer.tv_count) || 1;
   let cents;
-  if (customer.plan === "monthly") cents = within30 ? (cur === 1 ? 500 : 300) : 1000;
-  else cents = within30 ? (cur === 1 ? 2000 : 2500) : 8000;
+  if (customer.plan === "monthly") cents = within30 ? 500 : 1000;
+  else if (customer.plan === "sixmonth") cents = within30 ? 1500 : 6000;
+  else cents = within30 ? 2500 : 10000;
   return { cents, within30 };
 }
 function renewalCents(customer) {
@@ -454,7 +458,8 @@ function mountMrtvTgApp(app, authRequired) {
       const cell = cleanStr(o.cell || o.phone, 40) || null;
       if (!email || !validEmail(email)) return res.status(400).json({ error: "email" });
       const tvs = Math.max(1, Math.min(5, parseInt(o.connections, 10) || 1));
-      const plan = String(o.plan || "monthly").toLowerCase().indexOf("month") >= 0 ? "monthly" : "yearly";
+      const planRaw = String(o.plan || "monthly").toLowerCase();
+      const plan = (planRaw.indexOf("six") >= 0 || planRaw.indexOf("6") >= 0) ? "sixmonth" : (planRaw.indexOf("month") >= 0 ? "monthly" : "yearly");
       const totalC = planPriceCents(plan, tvs);
       const pkgRaw = String(o.package || "usa").toLowerCase();
       const pkg = pkgRaw === "all" ? "all" : (pkgRaw === "custom" ? "custom" : "usa");
@@ -467,7 +472,7 @@ function mountMrtvTgApp(app, authRequired) {
         if (dup.length) return res.json({ ok: true, deduped: true, order_code: formCode });
       }
       const start = nyToday();
-      const end = plan === "monthly" ? addMonthsISO(start, 1) : addYearsISO(start, 1);
+      const end = plan === "monthly" ? addMonthsISO(start, 1) : (plan === "sixmonth" ? addMonthsISO(start, 6) : addYearsISO(start, 1));
       const noteParts = ["📱 TELEGRAM MINI APP ORDER — REVIEW BEFORE PROVISIONING"];
       noteParts.push("Payment: " + payMethod);
       noteParts.push("Total due: $" + (totalC / 100).toFixed(2).replace(/\.00$/, ""));

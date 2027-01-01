@@ -1110,7 +1110,7 @@ function mountMrtvProvision(app, authRequired) {
     { key: "devices", re: /(roku|samsung|\blg\b|iphone|ipad|apple tv|what devices|which devices|does it work on)/i,
       text: "Firestick, Android TV, Google TV and Onn sticks use our free app. Samsung, LG and iPhone use IPTV Smarters. Roku TVs need a Firestick or Onn stick plugged in. Full steps: https://watchmrtv.com/app" },
     { key: "price", re: /(price|cost|how much|per month|plans?)/i,
-      text: "Plans: monthly $10 for 1 TV, $15 for 2 — yearly $80 for 1 TV, $100 for 2 (best deal), +$25 per extra TV. Full details: https://watchmrtv.com/" }
+      text: "Plans: monthly $10 for 1 TV (+$5/extra TV) — 6 months $60 (+$15/extra) — yearly $100 for 1 TV, $125 for 2 (best deal, +$25/extra). Full details: https://watchmrtv.com/" }
   ];
   const MRTV_LOUNGE_JOKES = [
     "😄 Easy there — what do you think this is, DirecTV? Suggestions noted, all of them.",
@@ -1333,7 +1333,7 @@ function mountMrtvProvision(app, authRequired) {
       const cell = cleanStr(str(pick("phone")) || str(pick("cell")), 40) || null;
       const tvs = Math.max(1, Math.min(10, parseInt(str(pick("connections")), 10) || 1));
       const period = String(str(pick("billing_period")) || "Yearly").toLowerCase();
-      const plan = period.indexOf("month") >= 0 ? "monthly" : "yearly";
+      const plan = (period.indexOf("six") >= 0 || period.indexOf("6") >= 0) ? "sixmonth" : (period.indexOf("month") >= 0 ? "monthly" : "yearly");
       const toCents = (v) => { const n = parseFloat(String(v || "").replace(/[^0-9.]/g, "")); return Number.isFinite(n) ? Math.round(n * 100) : null; };
       const totalC = toCents(pick("total_due"));
       const planC = toCents(pick("plan_price"));
@@ -1353,7 +1353,7 @@ function mountMrtvProvision(app, authRequired) {
       }
 
       const start = nyToday();
-      const end = plan === "monthly" ? addMonthsISO(start, 1) : addYearsISO(start, 1);
+      const end = plan === "monthly" ? addMonthsISO(start, 1) : (plan === "sixmonth" ? addMonthsISO(start, 6) : addYearsISO(start, 1));
       const noteParts = ["🌐 WEBSITE ORDER — REVIEW BEFORE PROVISIONING"];
       noteParts.push("Payment: " + payMethod);
       if (amountC !== null) noteParts.push("Total due: $" + (amountC / 100).toFixed(2).replace(/\.00$/, ""));
@@ -1631,7 +1631,7 @@ function mountMrtvProvision(app, authRequired) {
       if (c.provisioned_at) return res.status(400).json({ error: "already provisioned — use Renew line for the next cycle" });
 
       const tvs = Math.max(1, Math.min(10, c.tv_count || 1));
-      const sub = c.plan === "monthly" ? 1 : 12;
+      const sub = c.plan === "monthly" ? 1 : (c.plan === "sixmonth" ? 6 : 12);
       const sel = panel === "lion" ? { pack: null } : packFor(c.package || "usa", !!c.adult_ok);
       if (sel.flag === "custom-package") {
         const reason = "Select-countries package has no template — provision manually in the panel.";
@@ -1671,7 +1671,7 @@ function mountMrtvProvision(app, authRequired) {
       const orderCode = c.order_code || ("MR-" + String(c.id).slice(0, 8).toUpperCase());
       const tvWord = tvs === 1 ? "1 TV" : tvs + " TVs";
       const planDesc = tvWord + " — " + (c.renewal_amount_cents != null
-        ? "$" + (c.renewal_amount_cents / 100).toFixed(2).replace(/\.00$/, "") + "/" + (c.plan === "monthly" ? "month" : "year")
+        ? "$" + (c.renewal_amount_cents / 100).toFixed(2).replace(/\.00$/, "") + "/" + (c.plan === "monthly" ? "month" : (c.plan === "sixmonth" ? "6 months" : "year"))
         : c.plan);
       if (c.email) {
         const filled = fillLoginEmail(LOGIN_TEMPLATE, {
@@ -1772,7 +1772,7 @@ function mountMrtvProvision(app, authRequired) {
     const orderCode = c.order_code || ("MR-" + String(c.id).slice(0, 8).toUpperCase());
     const tvWord = tvs === 1 ? "1 TV" : tvs + " TVs";
     const planDesc = tvWord + " — " + (c.renewal_amount_cents != null
-      ? "$" + (c.renewal_amount_cents / 100).toFixed(2).replace(/\.00$/, "") + "/" + (c.plan === "monthly" ? "month" : "year")
+      ? "$" + (c.renewal_amount_cents / 100).toFixed(2).replace(/\.00$/, "") + "/" + (c.plan === "monthly" ? "month" : (c.plan === "sixmonth" ? "6 months" : "year"))
       : c.plan);
     const filled = fillLoginEmail(LOGIN_TEMPLATE, {
       firstName: firstName, planDesc: planDesc, expiry: fmtLongDate(endIso),
@@ -1997,7 +1997,7 @@ function mountMrtvProvision(app, authRequired) {
       const live = lines.filter((l) => !l.demo);
       if (!live.length) return res.status(400).json({ error: "no provisioned lines to renew — use Mark paid & provision first" });
       if (!panelKey()) return res.status(400).json({ error: "TVPLUS_API_KEY is not set in the Render env" });
-      const sub = c.plan === "monthly" ? 1 : 12;
+      const sub = c.plan === "monthly" ? 1 : (c.plan === "sixmonth" ? 6 : 12);
 
       // 1. Panel renew first — if any line fails, nothing else changes.
       const results = [];
@@ -2014,7 +2014,7 @@ function mountMrtvProvision(app, authRequired) {
 
       // 2. Roll the dashboard date (also revives archived/dormant).
       const endIso = c.end_date ? c.end_date.toISOString().slice(0, 10) : nyToday();
-      const next = c.plan === "monthly" ? addMonthsISO(endIso, 1) : addYearsISO(endIso, 1);
+      const next = c.plan === "monthly" ? addMonthsISO(endIso, 1) : (c.plan === "sixmonth" ? addMonthsISO(endIso, 6) : addYearsISO(endIso, 1));
       const u = await getPool().query(
         "UPDATE mrtv_customers SET end_date = $1, archived_at = NULL, archive_reason = NULL WHERE id = $2 RETURNING end_date",
         [next, c.id]);
@@ -2051,7 +2051,7 @@ function mountMrtvProvision(app, authRequired) {
       const lines = Array.isArray(c.lines) ? c.lines : [];
       const live = lines.filter((l) => !l.demo);
       if (!live.length) return res.status(400).json({ error: "no provisioned lines to renew" });
-      const sub = c.plan === "monthly" ? 1 : 12;
+      const sub = c.plan === "monthly" ? 1 : (c.plan === "sixmonth" ? 6 : 12);
       const results = [];
       for (const l of live) {
         try {

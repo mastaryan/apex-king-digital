@@ -10,7 +10,7 @@ function lionSecret() { return process.env.LION_API_SECRET || ""; }
 function lionConfigured() { return !!(lionKey() && lionSecret()); }
 function lionBase() { return (process.env.LION_API_BASE || "https://lion2.bycdn.network/api/v1").replace(/\/$/, ""); }
 function lionCreditsFor(plan, tvs) {
-  const per = plan === "monthly" ? 0.1 : 1;
+  const per = plan === "monthly" ? 0.1 : (plan === "sixmonth" ? 0.6 : 1);
   return Math.round(per * Math.max(1, tvs || 1) * 10) / 10;
 }
 
@@ -80,8 +80,8 @@ function genUsername() {
 // (yearly 1cr, monthly 0.1cr); fall back to name match.
 function pickPackage(list, plan) {
   const arr = Array.isArray(list) ? list : (list && (list.data || list.packages || list.items)) || [];
-  const wantCr = plan === "monthly" ? 0.1 : 1;
-  const wantName = plan === "monthly" ? /1\s*month/i : /1\s*year/i;
+  const wantCr = plan === "monthly" ? 0.1 : (plan === "sixmonth" ? 0.6 : 1);
+  const wantName = plan === "monthly" ? /1\s*month/i : (plan === "sixmonth" ? /6\s*month/i : /1\s*year/i);
   for (const pk of arr) {
     const cr = Number(pk && (pk.credits !== undefined ? pk.credits : pk.credit !== undefined ? pk.credit : pk.cost));
     if (Number.isFinite(cr) && Math.abs(cr - wantCr) < 0.001 && pk.id !== undefined) return Number(pk.id);

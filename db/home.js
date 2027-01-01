@@ -699,9 +699,9 @@ function mountHome(app, authRequired) {
       if (!name) return res.status(400).json({ error: "customer name required" });
       const email = cleanStr(b.email, 120);
       if (email && !isEmail(email)) return res.status(400).json({ error: "that email doesn't look right" });
-      const plan = b.plan === "monthly" ? "monthly" : "yearly";
+      const plan = b.plan === "monthly" ? "monthly" : (b.plan === "sixmonth" ? "sixmonth" : "yearly");
       const start = /^\d{4}-\d{2}-\d{2}$/.test(String(b.start_date || "")) ? b.start_date : nyToday();
-      const end = plan === "monthly" ? addMonthsISO(start, 1) : addYearsISO(start, 1);
+      const end = plan === "monthly" ? addMonthsISO(start, 1) : (plan === "sixmonth" ? addMonthsISO(start, 6) : addYearsISO(start, 1));
       const amt = parseRenewalAmount(b.renewal_amount_cents);
       if (amt === false) return res.status(400).json({ error: "bad renewal amount" });
       const cell = cleanStr(b.cell, 40);
@@ -748,7 +748,7 @@ function mountHome(app, authRequired) {
         if (email && !isEmail(email)) return res.status(400).json({ error: "that email doesn't look right" });
         push("email", email || null);
       }
-      if (b.plan !== undefined) push("plan", b.plan === "monthly" ? "monthly" : "yearly");
+      if (b.plan !== undefined) push("plan", b.plan === "monthly" ? "monthly" : (b.plan === "sixmonth" ? "sixmonth" : "yearly"));
       const iso = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) ? String(v) : null;
       if (b.start_date !== undefined) { const s = iso(b.start_date); if (!s) return res.status(400).json({ error: "bad start_date" }); push("start_date", s); }
       if (b.end_date !== undefined) { const s = iso(b.end_date); if (!s) return res.status(400).json({ error: "bad end_date" }); push("end_date", s); }
